@@ -9,14 +9,20 @@ const state = {
   filterType: 'all',
   sortBy: 'name_asc',
   viewMode: localStorage.getItem('gdrive_view_mode') || 'list',
+  thumbZoom: Math.min(2.6, Math.max(0.6, parseFloat(localStorage.getItem('gdrive_thumb_zoom')) || 1)),
+  multiSelectMode: false,
+  lastSelectedIndex: -1,
+  clipboard: null,
   queueVisible: localStorage.getItem('gdrive_queue_visible') !== 'false',
+  queueTab: 'all',
   theme: localStorage.getItem('gdrive_theme') || 'dark',
+  favorites: JSON.parse(localStorage.getItem('gdrive_favorites') || '[]'),
   settings: null
 };
 
 // Elements
 const authBtn = document.getElementById('authBtn');
-const toggleThemeBtn = document.getElementById('toggleThemeBtn');
+const themeSelect = document.getElementById('themeSelect');
 const toggleQueueBtn = document.getElementById('toggleQueueBtn');
 const workspaceEl = document.querySelector('.workspace');
 const queuePanelEl = document.querySelector('.queue-panel');
@@ -32,23 +38,26 @@ const activeThreadBadge = document.getElementById('activeThreadBadge');
 const totalUploadSpeed = document.getElementById('totalUploadSpeed');
 const totalDownloadSpeed = document.getElementById('totalDownloadSpeed');
 
-const dropZone = document.getElementById('dropZone');
 const dropOverlay = document.getElementById('dropOverlay');
-const pickFilesBtn = document.getElementById('pickFilesBtn');
-const pickFoldersBtn = document.getElementById('pickFoldersBtn');
+const dropOverlayTarget = document.getElementById('dropOverlayTarget');
 const breadcrumbsEl = document.getElementById('breadcrumbs');
 const searchInput = document.getElementById('searchInput');
 const filterTypeSelect = document.getElementById('filterTypeSelect');
 const sortSelect = document.getElementById('sortSelect');
 const newFolderBtn = document.getElementById('newFolderBtn');
+const emptyTrashBtn = document.getElementById('emptyTrashBtn');
 const refreshBtn = document.getElementById('refreshBtn');
+const multiSelectBtn = document.getElementById('multiSelectBtn');
+const explorerPanelEl = document.querySelector('.explorer-panel');
 const downloadSelectedBtn = document.getElementById('downloadSelectedBtn');
 const openDownloadDirBtn = document.getElementById('openDownloadDirBtn');
 const selectAllCheck = document.getElementById('selectAllCheck');
 const fileTable = document.getElementById('fileTable');
 const fileListBody = document.getElementById('fileListBody');
 const fileGrid = document.getElementById('fileGrid');
+const fileCompact = document.getElementById('fileCompact');
 const viewListBtn = document.getElementById('viewListBtn');
+const viewCompactBtn = document.getElementById('viewCompactBtn');
 const viewGridBtn = document.getElementById('viewGridBtn');
 
 const transferListEl = document.getElementById('transferList');
@@ -62,6 +71,9 @@ const bpLabel = document.getElementById('bpLabel');
 const bpBytes = document.getElementById('bpBytes');
 const bpPercent = document.getElementById('bpPercent');
 const bpFill = document.getElementById('bpFill');
+const bpPauseBtn = document.getElementById('bpPauseBtn');
+const bpResumeBtn = document.getElementById('bpResumeBtn');
+const bpCancelBtn = document.getElementById('bpCancelBtn');
 
 // Settings inputs
 const setConcurrency = document.getElementById('setConcurrency');
@@ -80,12 +92,55 @@ const newFolderNameInput = document.getElementById('newFolderNameInput');
 const closeNewFolderBtn = document.getElementById('closeNewFolderBtn');
 const confirmNewFolderBtn = document.getElementById('confirmNewFolderBtn');
 
+const renameModal = document.getElementById('renameModal');
+const renameInput = document.getElementById('renameInput');
+const closeRenameBtn = document.getElementById('closeRenameBtn');
+const confirmRenameBtn = document.getElementById('confirmRenameBtn');
+
+const deleteModal = document.getElementById('deleteModal');
+const deleteConfirmMsg = document.getElementById('deleteConfirmMsg');
+const closeDeleteBtn = document.getElementById('closeDeleteBtn');
+const cancelDeleteBtn = document.getElementById('cancelDeleteBtn');
+const confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
+const confirmPermanentDeleteBtn = document.getElementById('confirmPermanentDeleteBtn');
+const openTrashBtn = document.getElementById('openTrashBtn');
+
+const mediaModal = document.getElementById('mediaModal');
+const mediaBackdrop = document.getElementById('mediaBackdrop');
+const mediaTitle = document.getElementById('mediaTitle');
+const mediaLoading = document.getElementById('mediaLoading');
+const mediaImg = document.getElementById('mediaImg');
+const mediaVideo = document.getElementById('mediaVideo');
+const mediaDownloadBtn = document.getElementById('mediaDownloadBtn');
+const mediaOpenDriveBtn = document.getElementById('mediaOpenDriveBtn');
+const closeMediaBtn = document.getElementById('closeMediaBtn');
+const mediaPrevBtn = document.getElementById('mediaPrevBtn');
+const mediaNextBtn = document.getElementById('mediaNextBtn');
+
 const contextMenu = document.getElementById('contextMenu');
 const ctxDownloadBtn = document.getElementById('ctxDownloadBtn');
 const ctxDownloadText = document.getElementById('ctxDownloadText');
 const ctxOpenFolderBtn = document.getElementById('ctxOpenFolderBtn');
-const ctxToggleSelectBtn = document.getElementById('ctxToggleSelectBtn');
-const ctxToggleSelectText = document.getElementById('ctxToggleSelectText');
+const ctxNewFolderBtn = document.getElementById('ctxNewFolderBtn');
+const ctxOpenDriveBtn = document.getElementById('ctxOpenDriveBtn');
+const ctxToggleFavBtn = document.getElementById('ctxToggleFavBtn');
+const ctxToggleFavText = document.getElementById('ctxToggleFavText');
+const ctxCutBtn = document.getElementById('ctxCutBtn');
+const ctxCutText = document.getElementById('ctxCutText');
+const ctxPasteBtn = document.getElementById('ctxPasteBtn');
+const ctxPasteText = document.getElementById('ctxPasteText');
+const ctxRenameBtn = document.getElementById('ctxRenameBtn');
+const ctxDeleteBtn = document.getElementById('ctxDeleteBtn');
+const ctxDeleteText = document.getElementById('ctxDeleteText');
+const ctxRestoreBtn = document.getElementById('ctxRestoreBtn');
+const ctxPermanentDeleteBtn = document.getElementById('ctxPermanentDeleteBtn');
+const ctxPermanentDeleteText = document.getElementById('ctxPermanentDeleteText');
+const favoritesListEl = document.getElementById('favoritesList');
+const favCountEl = document.getElementById('favCount');
+
+let pendingActionFile = null;
+let pendingDeleteTargets = [];
+let pendingEmptyTrash = false;
 
 const DOWNLOAD_SVG = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
 
@@ -113,8 +168,12 @@ function showToast(message, type = 'info') {
   setTimeout(() => el.remove(), 4000);
 }
 
+function currentFolder() {
+  return state.breadcrumbs[state.breadcrumbs.length - 1] || { id: 'root', name: 'My Drive' };
+}
+
 function currentFolderId() {
-  return state.breadcrumbs[state.breadcrumbs.length - 1].id;
+  return currentFolder().id;
 }
 
 // --- Init ---
@@ -135,14 +194,25 @@ async function init() {
     await loadDriveFiles();
   }
   applyViewModeUI();
+  applyThumbZoom();
   applyQueueVisibilityUI();
   applyThemeUI();
+  renderFavorites();
+}
+
+function applyThumbZoom() {
+  const z = state.thumbZoom;
+  fileGrid.style.setProperty('--grid-col-min', `${Math.round(128 * z)}px`);
+  fileGrid.style.setProperty('--grid-icon-h', `${Math.round(76 * z)}px`);
+  fileGrid.style.setProperty('--grid-icon-font', `${Math.round(58 * z)}px`);
+  document.documentElement.style.setProperty('--list-thumb-size', `${Math.round(24 * Math.min(2.2, Math.max(0.8, z)))}px`);
 }
 
 function applyThemeUI() {
-  const isLight = state.theme === 'light';
-  document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
-  toggleThemeBtn.textContent = isLight ? '🌙 Tối' : '☀️ Sáng';
+  const validThemes = ['dark', 'light', 'noel'];
+  const theme = validThemes.includes(state.theme) ? state.theme : 'dark';
+  document.documentElement.setAttribute('data-theme', theme);
+  themeSelect.value = theme;
 }
 
 function applyQueueVisibilityUI() {
@@ -219,7 +289,15 @@ function getFileIcon(f) {
 
 const thumbCache = new Map();
 
+const WIN_FOLDER_SVG = `<svg width="68" height="60" viewBox="0 0 68 60" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 10C4 6.68629 6.68629 4 10 4H24.3431C25.9344 4 27.4606 4.63214 28.5858 5.75736L32.8284 10H58C61.3137 10 64 12.6863 64 16V50C64 53.3137 61.3137 56 58 56H10C6.68629 56 4 53.3137 4 50V10Z" fill="#E5A91C"/><path d="M4 18C4 15.7909 5.79086 14 8 14H24L29 18H60C62.2091 18 64 19.7909 64 22V50C64 53.3137 61.3137 56 58 56H10C6.68629 56 4 53.3137 4 50V18Z" fill="#FFD666"/></svg>`;
+
 function createFileVisual(f, mode) {
+  if (mode === 'grid' && f.mimeType === FOLDER_MIME) {
+    const wrap = document.createElement('span');
+    wrap.innerHTML = WIN_FOLDER_SVG;
+    return wrap;
+  }
+
   const span = document.createElement('span');
   span.textContent = getFileIcon(f);
 
@@ -289,9 +367,13 @@ function getDisplayedFiles() {
 
 function applyViewModeUI() {
   const isGrid = state.viewMode === 'grid';
-  viewListBtn.classList.toggle('active', !isGrid);
+  const isCompact = state.viewMode === 'compact';
+  const isList = !isGrid && !isCompact;
+  viewListBtn.classList.toggle('active', isList);
+  viewCompactBtn.classList.toggle('active', isCompact);
   viewGridBtn.classList.toggle('active', isGrid);
-  fileTable.classList.toggle('hidden', isGrid);
+  fileTable.classList.toggle('hidden', !isList);
+  fileCompact.classList.toggle('hidden', !isCompact);
   fileGrid.classList.toggle('hidden', !isGrid);
 }
 
@@ -327,7 +409,7 @@ function updateAuthUI(auth) {
     authBtn.className = 'btn btn-primary';
     userChip.classList.add('hidden');
     fileListBody.innerHTML =
-      '<tr><td colspan="5" class="empty-state">Nhấn "Cài đặt" để nhập Google OAuth Client ID/Secret, sau đó nhấn "Đăng nhập Google".</td></tr>';
+      '<tr><td colspan="4" class="empty-state">Nhấn "Cài đặt" để nhập Google OAuth Client ID/Secret, sau đó nhấn "Đăng nhập Google".</td></tr>';
     fileGrid.innerHTML =
       '<div class="empty-state" style="grid-column: 1 / -1;">Nhấn "Cài đặt" để nhập Google OAuth Client ID/Secret, sau đó nhấn "Đăng nhập Google".</div>';
   }
@@ -362,7 +444,9 @@ authBtn.addEventListener('click', async () => {
 // --- Drive Browser ---
 async function loadDriveFiles() {
   if (!state.loggedIn) return;
-  fileListBody.innerHTML = '<tr><td colspan="5" class="empty-state">Đang tải danh sách...</td></tr>';
+  fileListBody.innerHTML = '<tr><td colspan="4" class="empty-state">Đang tải danh sách...</td></tr>';
+  fileGrid.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;">Đang tải danh sách...</div>';
+  fileCompact.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;">Đang tải danh sách...</div>';
   state.selectedIds.clear();
   selectAllCheck.checked = false;
   updateDownloadBtn();
@@ -376,11 +460,19 @@ async function loadDriveFiles() {
     renderBreadcrumbs();
     renderFileList();
   } catch (err) {
-    fileListBody.innerHTML = `<tr><td colspan="5" class="empty-state">Lỗi: ${err.message}</td></tr>`;
+    const errHtml = `Lỗi: ${err.message}`;
+    fileListBody.innerHTML = `<tr><td colspan="4" class="empty-state">${errHtml}</td></tr>`;
+    fileGrid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">${errHtml}</div>`;
+    fileCompact.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">${errHtml}</div>`;
+    showToast(errHtml, 'error');
   }
 }
 
 function renderBreadcrumbs() {
+  const isTrash = currentFolderId() === 'trash';
+  openTrashBtn.classList.toggle('active', isTrash);
+  newFolderBtn.classList.toggle('hidden', isTrash);
+  emptyTrashBtn.classList.toggle('hidden', !isTrash);
   breadcrumbsEl.innerHTML = '';
   state.breadcrumbs.forEach((b, idx) => {
     const span = document.createElement('span');
@@ -402,22 +494,224 @@ function renderBreadcrumbs() {
   });
 }
 
+function isPreviewableMedia(f) {
+  const cat = getFileCategory(f);
+  return cat === 'image' || cat === 'video';
+}
+
+let previewMediaList = [];
+let previewMediaIndex = -1;
+
+async function openMediaPreview(file) {
+  const visible = getDisplayedFiles();
+  previewMediaList = visible.filter(isPreviewableMedia);
+  previewMediaIndex = previewMediaList.findIndex((item) => item.id === file.id);
+  if (previewMediaIndex < 0) {
+    previewMediaList = [file];
+    previewMediaIndex = 0;
+  }
+  await showMediaAtIndex(previewMediaIndex);
+}
+
+async function showMediaAtIndex(index) {
+  if (index < 0 || index >= previewMediaList.length) return;
+  previewMediaIndex = index;
+  const file = previewMediaList[index];
+  const isVideo = getFileCategory(file) === 'video';
+
+  mediaTitle.textContent = `${file.name}${file.size ? ` (${formatBytes(file.size)})` : ''} — ${index + 1}/${previewMediaList.length}`;
+  mediaPrevBtn.disabled = index <= 0;
+  mediaNextBtn.disabled = index >= previewMediaList.length - 1;
+
+  mediaVideo.pause();
+  mediaVideo.removeAttribute('src');
+  mediaVideo.load();
+  mediaImg.classList.add('hidden');
+  mediaVideo.classList.add('hidden');
+  mediaLoading.classList.remove('hidden');
+  mediaModal.classList.remove('hidden');
+
+  try {
+    if (isVideo) {
+      const streamUrl = await window.api.getMediaPreviewUrl(file.id);
+      if (previewMediaList[previewMediaIndex]?.id !== file.id) return;
+      mediaVideo.src = streamUrl;
+      mediaVideo.onloadeddata = () => mediaLoading.classList.add('hidden');
+      mediaVideo.onerror = () => {
+        mediaLoading.classList.add('hidden');
+        showToast('Không thể phát trực tiếp định dạng video này.', 'error');
+      };
+      mediaVideo.classList.remove('hidden');
+    } else {
+      // Show small cached thumbnail immediately while fetching crisp 1600px preview
+      const smallCached = thumbCache.get(file.id);
+      if (smallCached) {
+        mediaImg.src = smallCached;
+        mediaImg.classList.remove('hidden');
+      }
+
+      let previewSrc = null;
+      if (file.thumbnailLink) {
+        previewSrc = await window.api.getThumbnail(file.id, file.thumbnailLink, 1600);
+      }
+      if (!previewSrc) {
+        previewSrc = await window.api.getMediaPreviewUrl(file.id);
+      }
+      if (previewMediaList[previewMediaIndex]?.id !== file.id) return;
+
+      mediaImg.onload = () => mediaLoading.classList.add('hidden');
+      mediaImg.onerror = () => {
+        mediaLoading.classList.add('hidden');
+        showToast('Không thể tải ảnh xem trước.', 'error');
+      };
+      mediaImg.src = previewSrc;
+      mediaImg.classList.remove('hidden');
+
+      // Preload adjacent images in background for instant next/prev
+      [index + 1, index - 1].forEach((adjIdx) => {
+        const adj = previewMediaList[adjIdx];
+        if (adj && adj.thumbnailLink && getFileCategory(adj) === 'image') {
+          window.api.getThumbnail(adj.id, adj.thumbnailLink, 1600).catch(() => {});
+        }
+      });
+    }
+  } catch (err) {
+    mediaLoading.classList.add('hidden');
+    showToast(`Lỗi xem trước: ${err.message}`, 'error');
+  }
+}
+
+function closeMediaPreview() {
+  mediaVideo.pause();
+  mediaVideo.removeAttribute('src');
+  mediaVideo.load();
+  mediaImg.removeAttribute('src');
+  mediaModal.classList.add('hidden');
+}
+
+closeMediaBtn.addEventListener('click', closeMediaPreview);
+mediaBackdrop.addEventListener('click', closeMediaPreview);
+mediaPrevBtn.addEventListener('click', () => showMediaAtIndex(previewMediaIndex - 1));
+mediaNextBtn.addEventListener('click', () => showMediaAtIndex(previewMediaIndex + 1));
+mediaDownloadBtn.addEventListener('click', () => {
+  const file = previewMediaList[previewMediaIndex];
+  if (file) startDownload([file]);
+});
+mediaOpenDriveBtn.addEventListener('click', () => {
+  const file = previewMediaList[previewMediaIndex];
+  if (!file) return;
+  const url = file.webViewLink || `https://drive.google.com/file/d/${file.id}/view`;
+  window.api.openExternal(url);
+});
+
+function isCutId(id) {
+  return Boolean(state.clipboard && state.clipboard.items.some((it) => it.id === id));
+}
+
+function handleItemSelectionClick(e, f, idx, visibleFiles) {
+  const isToggle = e.ctrlKey || e.metaKey || state.multiSelectMode;
+  if (e.shiftKey && state.lastSelectedIndex >= 0 && state.lastSelectedIndex < visibleFiles.length) {
+    const start = Math.min(state.lastSelectedIndex, idx);
+    const end = Math.max(state.lastSelectedIndex, idx);
+    if (!e.ctrlKey && !e.metaKey && !state.multiSelectMode) {
+      state.selectedIds.clear();
+    }
+    for (let i = start; i <= end; i++) {
+      state.selectedIds.add(visibleFiles[i].id);
+    }
+  } else if (isToggle) {
+    if (state.selectedIds.has(f.id)) state.selectedIds.delete(f.id);
+    else state.selectedIds.add(f.id);
+    state.lastSelectedIndex = idx;
+  } else {
+    state.selectedIds.clear();
+    state.selectedIds.add(f.id);
+    state.lastSelectedIndex = idx;
+  }
+  updateDownloadBtn();
+  renderFileList();
+}
+
 function renderFileList() {
   applyViewModeUI();
   const visibleFiles = getDisplayedFiles();
   if (!visibleFiles.length) {
     const msg = state.files.length ? 'Không có file nào khớp bộ lọc.' : 'Thư mục trống.';
-    fileListBody.innerHTML = `<tr><td colspan="5" class="empty-state">${msg}</td></tr>`;
+    fileListBody.innerHTML = `<tr><td colspan="4" class="empty-state">${msg}</td></tr>`;
     fileGrid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">${msg}</div>`;
+    fileCompact.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">${msg}</div>`;
+    return;
+  }
+
+  if (state.viewMode === 'compact') {
+    fileCompact.innerHTML = '';
+    visibleFiles.forEach((f, idx) => {
+      const isFolder = f.mimeType === FOLDER_MIME;
+      const item = document.createElement('div');
+      item.className = `compact-item ${state.selectedIds.has(f.id) ? 'selected' : ''} ${isCutId(f.id) ? 'is-cut' : ''}`;
+      item.title = `${f.name}${isFolder ? ' (Thư mục)' : f.size ? ` (${formatBytes(f.size)})` : ''}`;
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'compact-check';
+      cb.checked = state.selectedIds.has(f.id);
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        if (cb.checked) state.selectedIds.add(f.id);
+        else state.selectedIds.delete(f.id);
+        state.lastSelectedIndex = idx;
+        item.classList.toggle('selected', cb.checked);
+        updateDownloadBtn();
+      });
+
+      const iconEl = document.createElement('span');
+      iconEl.className = 'compact-icon';
+      iconEl.textContent = getFileIcon(f);
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'compact-name';
+      nameEl.textContent = f.name;
+
+      item.addEventListener('click', (e) => {
+        handleItemSelectionClick(e, f, idx, visibleFiles);
+      });
+
+      if (isFolder) {
+        item.addEventListener('dblclick', () => {
+          state.breadcrumbs.push({ id: f.id, name: f.name });
+          state.searchQuery = '';
+          searchInput.value = '';
+          loadDriveFiles();
+        });
+      } else if (isPreviewableMedia(f)) {
+        item.addEventListener('dblclick', () => openMediaPreview(f));
+      }
+
+      item.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!state.selectedIds.has(f.id)) {
+          state.selectedIds.clear();
+          state.selectedIds.add(f.id);
+          state.lastSelectedIndex = idx;
+          updateDownloadBtn();
+          renderFileList();
+        }
+        openContextMenu(e.clientX, e.clientY, f);
+      });
+
+      item.append(cb, iconEl, nameEl);
+      fileCompact.appendChild(item);
+    });
     return;
   }
 
   if (state.viewMode === 'grid') {
     fileGrid.innerHTML = '';
-    for (const f of visibleFiles) {
+    visibleFiles.forEach((f, idx) => {
       const isFolder = f.mimeType === FOLDER_MIME;
       const card = document.createElement('div');
-      card.className = `grid-card ${state.selectedIds.has(f.id) ? 'selected' : ''}`;
+      card.className = `grid-card ${state.selectedIds.has(f.id) ? 'selected' : ''} ${isCutId(f.id) ? 'is-cut' : ''}`;
 
       const top = document.createElement('div');
       top.className = 'grid-card-top';
@@ -428,22 +722,23 @@ function renderFileList() {
       cb.addEventListener('change', () => {
         if (cb.checked) state.selectedIds.add(f.id);
         else state.selectedIds.delete(f.id);
+        state.lastSelectedIndex = idx;
         card.classList.toggle('selected', cb.checked);
         updateDownloadBtn();
       });
 
-      const dlBtn = document.createElement('button');
-      dlBtn.className = 'btn-dl-icon';
-      dlBtn.innerHTML = DOWNLOAD_SVG;
-      dlBtn.title = 'Tải xuống';
-      dlBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        startDownload([f]);
-      });
-      top.append(cb, dlBtn);
+      top.append(cb);
 
       card.addEventListener('contextmenu', (e) => {
         e.preventDefault();
+        e.stopPropagation();
+        if (!state.selectedIds.has(f.id)) {
+          state.selectedIds.clear();
+          state.selectedIds.add(f.id);
+          state.lastSelectedIndex = idx;
+          updateDownloadBtn();
+          renderFileList();
+        }
         openContextMenu(e.clientX, e.clientY, f);
       });
 
@@ -456,9 +751,9 @@ function renderFileList() {
       nameEl.textContent = f.name;
       nameEl.title = f.name;
 
-      const metaEl = document.createElement('div');
-      metaEl.className = 'grid-card-meta';
-      metaEl.textContent = isFolder ? 'Thư mục' : f.size ? formatBytes(f.size) : 'Google Doc';
+      card.addEventListener('click', (e) => {
+        handleItemSelectionClick(e, f, idx, visibleFiles);
+      });
 
       if (isFolder) {
         card.addEventListener('dblclick', () => {
@@ -467,32 +762,38 @@ function renderFileList() {
           searchInput.value = '';
           loadDriveFiles();
         });
+        card.append(top, iconEl, nameEl);
       } else {
-        card.addEventListener('click', () => {
-          cb.checked = !cb.checked;
-          cb.dispatchEvent(new Event('change'));
-        });
+        if (isPreviewableMedia(f)) {
+          card.addEventListener('dblclick', () => openMediaPreview(f));
+        }
+        const metaEl = document.createElement('div');
+        metaEl.className = 'grid-card-meta';
+        metaEl.textContent = f.size ? formatBytes(f.size) : 'Google Doc';
+        card.append(top, iconEl, nameEl, metaEl);
       }
-
-      card.append(top, iconEl, nameEl, metaEl);
       fileGrid.appendChild(card);
-    }
+    });
     return;
   }
 
   fileListBody.innerHTML = '';
-  for (const f of visibleFiles) {
+  visibleFiles.forEach((f, idx) => {
     const isFolder = f.mimeType === FOLDER_MIME;
     const tr = document.createElement('tr');
+    tr.className = `${state.selectedIds.has(f.id) ? 'selected' : ''} ${isCutId(f.id) ? 'is-cut' : ''}`;
 
     const tdCheck = document.createElement('td');
     tdCheck.className = 'col-check';
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = state.selectedIds.has(f.id);
+    cb.addEventListener('click', (e) => e.stopPropagation());
     cb.addEventListener('change', () => {
       if (cb.checked) state.selectedIds.add(f.id);
       else state.selectedIds.delete(f.id);
+      state.lastSelectedIndex = idx;
+      tr.classList.toggle('selected', cb.checked);
       updateDownloadBtn();
     });
     tdCheck.appendChild(cb);
@@ -505,12 +806,14 @@ function renderFileList() {
     nameText.textContent = f.name;
     nameWrap.append(createFileVisual(f, 'list'), nameText);
     if (isFolder) {
-      nameWrap.addEventListener('dblclick', () => {
+      tr.addEventListener('dblclick', () => {
         state.breadcrumbs.push({ id: f.id, name: f.name });
         state.searchQuery = '';
         searchInput.value = '';
         loadDriveFiles();
       });
+    } else if (isPreviewableMedia(f)) {
+      tr.addEventListener('dblclick', () => openMediaPreview(f));
     }
     tdName.appendChild(nameWrap);
 
@@ -522,26 +825,26 @@ function renderFileList() {
     tdDate.className = 'col-date';
     tdDate.textContent = f.modifiedTime ? new Date(f.modifiedTime).toLocaleDateString('vi-VN') : '';
 
-    const tdAct = document.createElement('td');
-    tdAct.className = 'col-act';
-    const dlBtn = document.createElement('button');
-    dlBtn.className = 'btn-dl-icon';
-    dlBtn.innerHTML = DOWNLOAD_SVG;
-    dlBtn.title = 'Tải xuống';
-    dlBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      startDownload([f]);
+    tr.addEventListener('click', (e) => {
+      handleItemSelectionClick(e, f, idx, visibleFiles);
     });
-    tdAct.appendChild(dlBtn);
 
     tr.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      e.stopPropagation();
+      if (!state.selectedIds.has(f.id)) {
+        state.selectedIds.clear();
+        state.selectedIds.add(f.id);
+        state.lastSelectedIndex = idx;
+        updateDownloadBtn();
+        renderFileList();
+      }
       openContextMenu(e.clientX, e.clientY, f);
     });
 
-    tr.append(tdCheck, tdName, tdSize, tdDate, tdAct);
+    tr.append(tdCheck, tdName, tdSize, tdDate);
     fileListBody.appendChild(tr);
-  }
+  });
 }
 
 function updateDownloadBtn() {
@@ -578,9 +881,27 @@ downloadSelectedBtn.addEventListener('click', () => {
 
 refreshBtn.addEventListener('click', loadDriveFiles);
 
+multiSelectBtn.addEventListener('click', () => {
+  state.multiSelectMode = !state.multiSelectMode;
+  multiSelectBtn.classList.toggle('active', state.multiSelectMode);
+  explorerPanelEl.classList.toggle('multi-select-active', state.multiSelectMode);
+  if (!state.multiSelectMode) {
+    state.selectedIds.clear();
+    selectAllCheck.checked = false;
+    updateDownloadBtn();
+    renderFileList();
+  }
+});
+
 viewListBtn.addEventListener('click', () => {
   state.viewMode = 'list';
   localStorage.setItem('gdrive_view_mode', 'list');
+  renderFileList();
+});
+
+viewCompactBtn.addEventListener('click', () => {
+  state.viewMode = 'compact';
+  localStorage.setItem('gdrive_view_mode', 'compact');
   renderFileList();
 });
 
@@ -609,14 +930,74 @@ openDownloadDirBtn.addEventListener('click', async () => {
 // --- Context Menu ---
 function openContextMenu(x, y, file) {
   contextTargetFile = file;
-  const isFolder = file.mimeType === FOLDER_MIME;
-  const multiSelected = state.selectedIds.size > 1 && state.selectedIds.has(file.id);
+  const hasPaste = Boolean(state.clipboard && state.clipboard.items.length);
 
-  ctxDownloadText.textContent = multiSelected
-    ? `Tải xuống (${state.selectedIds.size} mục đã chọn)`
-    : `Tải xuống "${file.name}"`;
-  ctxOpenFolderBtn.classList.toggle('hidden', !isFolder);
-  ctxToggleSelectText.textContent = state.selectedIds.has(file.id) ? 'Bỏ chọn mục này' : 'Chọn mục này';
+  if (!file) {
+    if (!state.loggedIn) return;
+    const isTrash = currentFolderId() === 'trash';
+    if (isTrash && !hasPaste) return;
+
+    ctxOpenFolderBtn.classList.add('hidden');
+    ctxNewFolderBtn.classList.toggle('hidden', isTrash);
+    ctxOpenDriveBtn.classList.toggle('hidden', isTrash);
+    ctxDownloadBtn.classList.add('hidden');
+    ctxToggleFavBtn.classList.add('hidden');
+    ctxCutBtn.classList.add('hidden');
+    ctxRenameBtn.classList.add('hidden');
+    ctxDeleteBtn.classList.add('hidden');
+    ctxRestoreBtn.classList.add('hidden');
+    ctxPermanentDeleteBtn.classList.add('hidden');
+    ctxPasteBtn.classList.toggle('hidden', !hasPaste);
+    if (hasPaste) {
+      ctxPasteText.textContent = `Dán ${state.clipboard.items.length} mục vào đây (Ctrl+V)`;
+    }
+  } else if (currentFolderId() === 'trash') {
+    const multiSelected = state.selectedIds.size > 1 && state.selectedIds.has(file.id);
+    ctxNewFolderBtn.classList.add('hidden');
+    ctxOpenFolderBtn.classList.add('hidden');
+    ctxOpenDriveBtn.classList.add('hidden');
+    ctxDownloadBtn.classList.add('hidden');
+    ctxToggleFavBtn.classList.add('hidden');
+    ctxCutBtn.classList.add('hidden');
+    ctxPasteBtn.classList.add('hidden');
+    ctxRenameBtn.classList.add('hidden');
+    ctxDeleteBtn.classList.add('hidden');
+    ctxRestoreBtn.classList.remove('hidden');
+    ctxPermanentDeleteBtn.classList.remove('hidden');
+    ctxPermanentDeleteText.textContent = multiSelected
+      ? `Xóa vĩnh viễn (${state.selectedIds.size} mục)`
+      : 'Xóa vĩnh viễn';
+  } else {
+    const isFolder = file.mimeType === FOLDER_MIME;
+    const multiSelected = state.selectedIds.size > 1 && state.selectedIds.has(file.id);
+
+    ctxNewFolderBtn.classList.add('hidden');
+    ctxOpenDriveBtn.classList.remove('hidden');
+    ctxDownloadBtn.classList.remove('hidden');
+    ctxToggleFavBtn.classList.remove('hidden');
+    ctxCutBtn.classList.remove('hidden');
+    ctxRenameBtn.classList.remove('hidden');
+    ctxDeleteBtn.classList.remove('hidden');
+    ctxRestoreBtn.classList.add('hidden');
+    ctxPermanentDeleteBtn.classList.add('hidden');
+
+    ctxDownloadText.textContent = multiSelected
+      ? `Tải xuống (${state.selectedIds.size} mục đã chọn)`
+      : 'Tải xuống';
+    ctxOpenFolderBtn.classList.toggle('hidden', !isFolder);
+    const isFav = state.favorites.some((fav) => fav.id === file.id);
+    ctxToggleFavText.textContent = isFav ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích';
+    ctxCutText.textContent = multiSelected
+      ? `Cắt (${state.selectedIds.size} mục)`
+      : 'Cắt (Ctrl+X)';
+    ctxPasteBtn.classList.toggle('hidden', !hasPaste);
+    if (hasPaste) {
+      ctxPasteText.textContent = `Dán ${state.clipboard.items.length} mục vào đây (Ctrl+V)`;
+    }
+    ctxDeleteText.textContent = multiSelected
+      ? `Xóa (${state.selectedIds.size} mục đã chọn)`
+      : 'Xóa';
+  }
 
   contextMenu.classList.remove('hidden');
   const rect = contextMenu.getBoundingClientRect();
@@ -631,11 +1012,160 @@ function closeContextMenu() {
   contextTargetFile = null;
 }
 
+function getSelectedItemsOrTarget(targetFile) {
+  if (state.selectedIds.size > 0 && (!targetFile || state.selectedIds.has(targetFile.id))) {
+    return state.files.filter((f) => state.selectedIds.has(f.id));
+  }
+  return targetFile ? [targetFile] : [];
+}
+
+function cutItems(items) {
+  if (!items.length) return;
+  state.clipboard = { mode: 'cut', items };
+  showToast(`Đã cắt ${items.length} mục. Vào thư mục đích và bấm Ctrl+V (hoặc Chuột phải → Dán).`, 'info');
+  renderFileList();
+}
+
+async function pasteItems() {
+  if (!state.clipboard || !state.clipboard.items.length) return;
+  if (!state.loggedIn) return;
+  const targetParentId = currentFolderId();
+  const itemsToMove = state.clipboard.items.filter((it) => it.id !== targetParentId);
+  if (!itemsToMove.length) {
+    return showToast('Không thể di chuyển thư mục vào chính nó.', 'error');
+  }
+  try {
+    showToast(`Đang di chuyển ${itemsToMove.length} mục...`, 'info');
+    await Promise.all(
+      itemsToMove.map((it) => window.api.moveFile(it.id, targetParentId, it.parents))
+    );
+    state.clipboard = null;
+    state.selectedIds.clear();
+    updateDownloadBtn();
+    showToast(`Đã di chuyển ${itemsToMove.length} mục vào "${currentFolder().name}".`, 'success');
+    loadDriveFiles();
+  } catch (err) {
+    showToast(`Lỗi di chuyển: ${err.message}`, 'error');
+  }
+}
+
 window.addEventListener('click', () => closeContextMenu());
+document.querySelector('.table-wrap')?.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('.grid-card, .compact-item, tr')) return;
+  e.preventDefault();
+  openContextMenu(e.clientX, e.clientY, null);
+});
+
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeContextMenu();
+  const tag = (document.activeElement?.tagName || '').toLowerCase();
+  const isEditingText = tag === 'input' || tag === 'textarea' || tag === 'select';
+
+  if (e.key === 'Escape') {
+    if (!mediaModal.classList.contains('hidden')) {
+      closeMediaPreview();
+      return;
+    }
+    closeContextMenu();
+    if (!isEditingText) {
+      if (state.clipboard) {
+        state.clipboard = null;
+        renderFileList();
+      } else if (state.selectedIds.size > 0) {
+        state.selectedIds.clear();
+        updateDownloadBtn();
+        renderFileList();
+      }
+    }
+    return;
+  }
+
+  if (!mediaModal.classList.contains('hidden')) {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      showMediaAtIndex(previewMediaIndex - 1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      showMediaAtIndex(previewMediaIndex + 1);
+    }
+    return;
+  }
+
+  if (isEditingText || !state.loggedIn) return;
+  const isMod = e.ctrlKey || e.metaKey;
+
+  if (isMod && e.key.toLowerCase() === 'a') {
+    e.preventDefault();
+    const visible = getDisplayedFiles();
+    state.selectedIds.clear();
+    visible.forEach((f) => state.selectedIds.add(f.id));
+    updateDownloadBtn();
+    renderFileList();
+    return;
+  }
+
+  if (isMod && e.key.toLowerCase() === 'x') {
+    const items = getSelectedItemsOrTarget(null);
+    if (items.length) {
+      e.preventDefault();
+      cutItems(items);
+    }
+    return;
+  }
+
+  if (isMod && e.key.toLowerCase() === 'v') {
+    if (state.clipboard?.items?.length) {
+      e.preventDefault();
+      pasteItems();
+    }
+    return;
+  }
+
+  if (e.key === 'Delete' || (e.metaKey && e.key === 'Backspace')) {
+    const items = getSelectedItemsOrTarget(null);
+    if (items.length) {
+      e.preventDefault();
+      pendingDeleteTargets = items;
+      deleteConfirmMsg.textContent = items.length > 1
+        ? `Bạn có chắc muốn xóa ${items.length} mục đã chọn?`
+        : `Bạn có chắc muốn xóa "${items[0].name}"?`;
+      confirmDeleteBtn.classList.toggle('hidden', currentFolderId() === 'trash');
+      deleteModal.classList.remove('hidden');
+    }
+    return;
+  }
+
+  if (e.key === 'F2' && state.selectedIds.size === 1) {
+    const onlyId = Array.from(state.selectedIds)[0];
+    const target = state.files.find((f) => f.id === onlyId);
+    if (target) {
+      e.preventDefault();
+      pendingActionFile = target;
+      renameInput.value = target.name;
+      renameModal.classList.remove('hidden');
+      renameInput.focus();
+      renameInput.select();
+    }
+    return;
+  }
+
+  if (e.key === 'Backspace' && !e.metaKey && state.breadcrumbs.length > 1) {
+    e.preventDefault();
+    state.breadcrumbs.pop();
+    state.searchQuery = '';
+    searchInput.value = '';
+    loadDriveFiles();
+  }
 });
 document.querySelector('.table-wrap')?.addEventListener('scroll', () => closeContextMenu());
+
+document.querySelector('.table-wrap')?.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  const delta = e.deltaY < 0 ? 0.12 : -0.12;
+  state.thumbZoom = Math.min(2.6, Math.max(0.6, Math.round((state.thumbZoom + delta) * 100) / 100));
+  localStorage.setItem('gdrive_thumb_zoom', String(state.thumbZoom));
+  applyThumbZoom();
+}, { passive: false });
 
 ctxDownloadBtn.addEventListener('click', () => {
   if (!contextTargetFile) return;
@@ -657,17 +1187,275 @@ ctxOpenFolderBtn.addEventListener('click', () => {
   loadDriveFiles();
 });
 
-ctxToggleSelectBtn.addEventListener('click', () => {
-  if (!contextTargetFile) return;
-  if (state.selectedIds.has(contextTargetFile.id)) {
-    state.selectedIds.delete(contextTargetFile.id);
-  } else {
-    state.selectedIds.add(contextTargetFile.id);
-  }
+ctxNewFolderBtn.addEventListener('click', () => {
   closeContextMenu();
-  updateDownloadBtn();
-  renderFileList();
+  if (!state.loggedIn) return showToast('Vui lòng đăng nhập trước.', 'error');
+  newFolderNameInput.value = '';
+  newFolderModal.classList.remove('hidden');
+  newFolderNameInput.focus();
 });
+
+ctxOpenDriveBtn.addEventListener('click', () => {
+  if (!contextTargetFile) {
+    const folderId = currentFolderId();
+    const url = folderId === 'root'
+      ? 'https://drive.google.com/drive/my-drive'
+      : `https://drive.google.com/drive/folders/${folderId}`;
+    window.api.openExternal(url);
+    closeContextMenu();
+    return;
+  }
+  const isFolder = contextTargetFile.mimeType === FOLDER_MIME;
+  const url = contextTargetFile.webViewLink ||
+    (isFolder
+      ? `https://drive.google.com/drive/folders/${contextTargetFile.id}`
+      : `https://drive.google.com/file/d/${contextTargetFile.id}/view`);
+  window.api.openExternal(url);
+  closeContextMenu();
+});
+
+ctxCutBtn.addEventListener('click', () => {
+  if (!contextTargetFile) return;
+  const items = getSelectedItemsOrTarget(contextTargetFile);
+  closeContextMenu();
+  cutItems(items);
+});
+
+ctxPasteBtn.addEventListener('click', () => {
+  closeContextMenu();
+  pasteItems();
+});
+
+ctxRenameBtn.addEventListener('click', () => {
+  if (!contextTargetFile) return;
+  pendingActionFile = contextTargetFile;
+  renameInput.value = contextTargetFile.name;
+  closeContextMenu();
+  renameModal.classList.remove('hidden');
+  renameInput.focus();
+  renameInput.select();
+});
+
+closeRenameBtn.addEventListener('click', () => renameModal.classList.add('hidden'));
+confirmRenameBtn.addEventListener('click', async () => {
+  const newName = renameInput.value.trim();
+  if (!newName || !pendingActionFile) return;
+  try {
+    confirmRenameBtn.disabled = true;
+    await window.api.renameFile(pendingActionFile.id, newName);
+    const fav = state.favorites.find((item) => item.id === pendingActionFile.id);
+    if (fav) {
+      fav.name = newName;
+      localStorage.setItem('gdrive_favorites', JSON.stringify(state.favorites));
+      renderFavorites();
+    }
+    renameModal.classList.add('hidden');
+    showToast(`Đã đổi tên thành "${newName}"`, 'success');
+    loadDriveFiles();
+  } catch (err) {
+    showToast(`Lỗi đổi tên: ${err.message}`, 'error');
+  } finally {
+    confirmRenameBtn.disabled = false;
+  }
+});
+
+ctxDeleteBtn.addEventListener('click', () => {
+  if (!contextTargetFile) return;
+  if (state.selectedIds.size > 1 && state.selectedIds.has(contextTargetFile.id)) {
+    pendingDeleteTargets = state.files.filter((f) => state.selectedIds.has(f.id));
+  } else {
+    pendingDeleteTargets = [contextTargetFile];
+  }
+  deleteConfirmMsg.textContent = pendingDeleteTargets.length > 1
+    ? `Bạn có chắc muốn xóa ${pendingDeleteTargets.length} mục đã chọn?`
+    : `Bạn có chắc muốn xóa "${pendingDeleteTargets[0].name}"?`;
+  confirmDeleteBtn.classList.toggle('hidden', currentFolderId() === 'trash');
+  closeContextMenu();
+  deleteModal.classList.remove('hidden');
+});
+
+closeDeleteBtn.addEventListener('click', () => {
+  pendingEmptyTrash = false;
+  deleteModal.classList.add('hidden');
+});
+cancelDeleteBtn.addEventListener('click', () => {
+  pendingEmptyTrash = false;
+  deleteModal.classList.add('hidden');
+});
+
+async function executeDelete(permanent) {
+  if (pendingEmptyTrash) {
+    try {
+      confirmDeleteBtn.disabled = true;
+      confirmPermanentDeleteBtn.disabled = true;
+      await window.api.emptyTrash();
+      deleteModal.classList.add('hidden');
+      showToast('Đã dọn sạch toàn bộ Thùng rác Google Drive.', 'success');
+      pendingEmptyTrash = false;
+      loadDriveFiles();
+    } catch (err) {
+      showToast(`Lỗi dọn thùng rác: ${err.message}`, 'error');
+    } finally {
+      confirmDeleteBtn.disabled = false;
+      confirmPermanentDeleteBtn.disabled = false;
+    }
+    return;
+  }
+
+  if (!pendingDeleteTargets.length) return;
+  try {
+    confirmDeleteBtn.disabled = true;
+    confirmPermanentDeleteBtn.disabled = true;
+    await Promise.all(
+      pendingDeleteTargets.map((item) =>
+        permanent ? window.api.deletePermanentFile(item.id) : window.api.trashFile(item.id)
+      )
+    );
+    const deletedIds = new Set(pendingDeleteTargets.map((item) => item.id));
+    state.favorites = state.favorites.filter((item) => !deletedIds.has(item.id));
+    localStorage.setItem('gdrive_favorites', JSON.stringify(state.favorites));
+    renderFavorites();
+    deleteModal.classList.add('hidden');
+    showToast(
+      permanent
+        ? `Đã xóa vĩnh viễn ${pendingDeleteTargets.length} mục.`
+        : `Đã chuyển ${pendingDeleteTargets.length} mục vào thùng rác.`,
+      'success'
+    );
+    pendingDeleteTargets = [];
+    loadDriveFiles();
+  } catch (err) {
+    showToast(`Lỗi xóa: ${err.message}`, 'error');
+  } finally {
+    confirmDeleteBtn.disabled = false;
+    confirmPermanentDeleteBtn.disabled = false;
+  }
+}
+
+confirmDeleteBtn.addEventListener('click', () => executeDelete(false));
+confirmPermanentDeleteBtn.addEventListener('click', () => executeDelete(true));
+
+ctxPermanentDeleteBtn.addEventListener('click', () => {
+  if (!contextTargetFile) return;
+  pendingEmptyTrash = false;
+  pendingDeleteTargets = getSelectedItemsOrTarget(contextTargetFile);
+  deleteConfirmMsg.textContent = pendingDeleteTargets.length > 1
+    ? `Bạn muốn xóa ${pendingDeleteTargets.length} mục đã chọn? (Lưu ý: Xóa vĩnh viễn không thể khôi phục)`
+    : `Bạn muốn xóa "${pendingDeleteTargets[0].name}"? (Lưu ý: Xóa vĩnh viễn không thể khôi phục)`;
+  confirmDeleteBtn.classList.toggle('hidden', currentFolderId() === 'trash');
+  closeContextMenu();
+  deleteModal.classList.remove('hidden');
+});
+
+ctxRestoreBtn.addEventListener('click', async () => {
+  if (!contextTargetFile) return;
+  const targets = getSelectedItemsOrTarget(contextTargetFile);
+  closeContextMenu();
+  try {
+    await Promise.all(targets.map((it) => window.api.restoreFile(it.id)));
+    showToast(`Đã khôi phục ${targets.length} mục.`, 'success');
+    loadDriveFiles();
+  } catch (err) {
+    showToast(`Lỗi khôi phục: ${err.message}`, 'error');
+  }
+});
+
+openTrashBtn.addEventListener('click', () => {
+  if (!state.loggedIn) return showToast('Vui lòng đăng nhập trước.', 'error');
+  if (currentFolderId() === 'trash') {
+    state.breadcrumbs = [{ id: 'root', name: 'My Drive' }];
+  } else {
+    state.breadcrumbs = [
+      { id: 'root', name: 'My Drive' },
+      { id: 'trash', name: '🗑️ Thùng rác' }
+    ];
+  }
+  state.searchQuery = '';
+  searchInput.value = '';
+  loadDriveFiles();
+});
+
+emptyTrashBtn.addEventListener('click', () => {
+  pendingEmptyTrash = true;
+  pendingDeleteTargets = [];
+  deleteConfirmMsg.textContent =
+    'Bạn có chắc muốn dọn sạch toàn bộ Thùng rác Google Drive? Tất cả tệp trong thùng rác sẽ bị xóa vĩnh viễn và không thể khôi phục.';
+  confirmDeleteBtn.classList.add('hidden');
+  deleteModal.classList.remove('hidden');
+});
+
+ctxToggleFavBtn.addEventListener('click', () => {
+  if (!contextTargetFile) return;
+  const idx = state.favorites.findIndex((fav) => fav.id === contextTargetFile.id);
+  if (idx >= 0) {
+    state.favorites.splice(idx, 1);
+    showToast(`Đã bỏ "${contextTargetFile.name}" khỏi yêu thích.`);
+  } else {
+    state.favorites.unshift({
+      id: contextTargetFile.id,
+      name: contextTargetFile.name,
+      mimeType: contextTargetFile.mimeType,
+      size: contextTargetFile.size
+    });
+    showToast(`Đã thêm "${contextTargetFile.name}" vào yêu thích.`, 'success');
+  }
+  localStorage.setItem('gdrive_favorites', JSON.stringify(state.favorites));
+  closeContextMenu();
+  renderFavorites();
+});
+
+function renderFavorites() {
+  favCountEl.textContent = String(state.favorites.length);
+  if (!state.favorites.length) {
+    favoritesListEl.innerHTML = '<span class="muted small">Chuột phải vào file/thư mục để thêm</span>';
+    return;
+  }
+
+  favoritesListEl.innerHTML = '';
+  for (const fav of state.favorites) {
+    const isFolder = fav.mimeType === FOLDER_MIME;
+    const chip = document.createElement('div');
+    chip.className = 'fav-chip';
+    chip.title = isFolder ? `Mở thư mục "${fav.name}"` : `Tải xuống "${fav.name}"`;
+
+    const icon = document.createElement('span');
+    icon.className = 'fav-chip-icon';
+    icon.textContent = getFileIcon(fav);
+
+    const name = document.createElement('span');
+    name.className = 'fav-chip-name';
+    name.textContent = fav.name;
+
+    const del = document.createElement('button');
+    del.className = 'fav-chip-del';
+    del.textContent = '✕';
+    del.title = 'Xóa khỏi yêu thích';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.favorites = state.favorites.filter((item) => item.id !== fav.id);
+      localStorage.setItem('gdrive_favorites', JSON.stringify(state.favorites));
+      renderFavorites();
+    });
+
+    chip.addEventListener('click', () => {
+      if (!state.loggedIn) return showToast('Vui lòng đăng nhập trước.', 'error');
+      if (isFolder) {
+        state.breadcrumbs = [
+          { id: 'root', name: 'My Drive' },
+          { id: fav.id, name: fav.name }
+        ];
+        state.searchQuery = '';
+        searchInput.value = '';
+        loadDriveFiles();
+      } else {
+        startDownload([fav]);
+      }
+    });
+
+    chip.append(icon, name, del);
+    favoritesListEl.appendChild(chip);
+  }
+}
 
 let searchTimer = null;
 searchInput.addEventListener('input', () => {
@@ -705,28 +1493,22 @@ async function handleUploadPaths(paths) {
   if (!state.loggedIn) {
     return showToast('Vui lòng đăng nhập Google Drive trước khi Upload.', 'error');
   }
-  const count = await window.api.uploadPaths(paths, currentFolderId());
+  const target = currentFolder();
+  const count = await window.api.uploadPaths(paths, target.id);
   if (count > 0) {
-    showToast(`Đã thêm ${count} file vào hàng đợi Upload.`, 'success');
+    showToast(`Đã thêm ${count} file vào hàng đợi Upload → "${target.name}".`, 'success');
   }
 }
-
-pickFilesBtn.addEventListener('click', async () => {
-  const paths = await window.api.chooseUploadFiles();
-  handleUploadPaths(paths);
-});
-
-pickFoldersBtn.addEventListener('click', async () => {
-  const paths = await window.api.chooseUploadFolders();
-  handleUploadPaths(paths);
-});
 
 let dragCounter = 0;
 window.addEventListener('dragenter', (e) => {
   e.preventDefault();
   dragCounter++;
+  const target = currentFolder();
+  if (dropOverlayTarget) {
+    dropOverlayTarget.textContent = `Sẽ upload vào thư mục: "${target.name}" • Giữ nguyên cấu trúc thư mục con`;
+  }
   dropOverlay.classList.remove('hidden');
-  dropZone.classList.add('drag-over');
 });
 
 window.addEventListener('dragleave', (e) => {
@@ -734,7 +1516,6 @@ window.addEventListener('dragleave', (e) => {
   dragCounter = Math.max(0, dragCounter - 1);
   if (dragCounter === 0) {
     dropOverlay.classList.add('hidden');
-    dropZone.classList.remove('drag-over');
   }
 });
 
@@ -747,7 +1528,6 @@ window.addEventListener('drop', (e) => {
   e.preventDefault();
   dragCounter = 0;
   dropOverlay.classList.add('hidden');
-  dropZone.classList.remove('drag-over');
 
   const files = Array.from(e.dataTransfer.files || []);
   const paths = files.map((f) => window.api.getPathForFile(f)).filter(Boolean);
@@ -763,23 +1543,69 @@ quickThreadInput.addEventListener('change', async () => {
   showToast(`Đã cập nhật số luồng kết nối: ${val}`, 'info');
 });
 
+let prevCompletedCount = 0;
+let lastTransferSnapshot = { tasks: [], stats: {} };
+
+document.querySelectorAll('#queueTabs .queue-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.queueTab = btn.getAttribute('data-tab') || 'all';
+    document.querySelectorAll('#queueTabs .queue-tab').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    renderTransfers(lastTransferSnapshot);
+  });
+});
+
 // --- Transfer Queue Rendering ---
 function renderTransfers(snapshot) {
-  const { tasks = [], stats = {} } = snapshot || {};
+  lastTransferSnapshot = snapshot || { tasks: [], stats: {} };
+  const { tasks = [], stats = {} } = lastTransferSnapshot;
   totalUploadSpeed.textContent = formatSpeed(stats.uploadSpeedBps);
   totalDownloadSpeed.textContent = formatSpeed(stats.downloadSpeedBps);
   activeThreadBadge.textContent = `(${stats.activeCount || 0} chạy)`;
   queueSummaryEl.textContent = `${stats.activeCount || 0} đang chạy • ${stats.queuedCount || 0} chờ • ${stats.completedCount || 0} xong`;
 
+  const activeCountTab = tasks.filter((t) => ['active', 'queued', 'paused'].includes(t.status)).length;
+  const completedCountTab = tasks.filter((t) => t.status === 'completed').length;
+  const errorCountTab = tasks.filter((t) => ['error', 'cancelled'].includes(t.status)).length;
+
+  const badgeAll = document.getElementById('tabCountAll');
+  const badgeActive = document.getElementById('tabCountActive');
+  const badgeCompleted = document.getElementById('tabCountCompleted');
+  const badgeError = document.getElementById('tabCountError');
+  if (badgeAll) badgeAll.textContent = String(tasks.length);
+  if (badgeActive) badgeActive.textContent = String(activeCountTab);
+  if (badgeCompleted) badgeCompleted.textContent = String(completedCountTab);
+  if (badgeError) badgeError.textContent = String(errorCountTab);
+
+  const currentCompleted = stats.completedCount || 0;
+  if (currentCompleted > prevCompletedCount && state.loggedIn) {
+    const hasCompletedUpload = tasks.some(
+      (t) => t.type === 'upload' && t.status === 'completed'
+    );
+    if (hasCompletedUpload && (stats.activeCount || 0) === 0 && (stats.queuedCount || 0) === 0) {
+      loadDriveFiles();
+    }
+  }
+  prevCompletedCount = currentCompleted;
+
   updateBottomProgress(tasks, stats);
 
-  if (!tasks.length) {
-    transferListEl.innerHTML = '<div class="empty-state">Chưa có tác vụ upload hoặc download nào.</div>';
+  const filteredTasks = tasks.filter((t) => {
+    if (state.queueTab === 'active') return ['active', 'queued', 'paused'].includes(t.status);
+    if (state.queueTab === 'completed') return t.status === 'completed';
+    if (state.queueTab === 'error') return ['error', 'cancelled'].includes(t.status);
+    return true;
+  });
+
+  if (!filteredTasks.length) {
+    const emptyMsg = tasks.length ? 'Không có mục nào trong tab này.' : 'Chưa có tác vụ upload hoặc download nào.';
+    transferListEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
     return;
   }
 
   transferListEl.innerHTML = '';
-  for (const t of tasks) {
+  for (const t of filteredTasks) {
     const pct = t.totalBytes > 0 ? Math.min(100, (t.transferredBytes / t.totalBytes) * 100) : (t.status === 'completed' ? 100 : 0);
     const card = document.createElement('div');
     card.className = `transfer-item ${t.status === 'completed' ? 'is-done' : ''}`;
@@ -855,6 +1681,9 @@ function updateBottomProgress(tasks, stats) {
     bpLabel.textContent = 'Sẵn sàng';
     bpBytes.textContent = '0 B / 0 B';
     bpPercent.textContent = '0%';
+    bpPauseBtn.disabled = true;
+    bpResumeBtn.disabled = true;
+    bpCancelBtn.disabled = true;
     return;
   }
 
@@ -876,6 +1705,11 @@ function updateBottomProgress(tasks, stats) {
 
   const isRunning = (stats.activeCount || 0) > 0 || (stats.queuedCount || 0) > 0;
   const isAllDone = !isRunning && doneCount === valid.length;
+  const hasPausedOrError = valid.some((t) => t.status === 'paused' || t.status === 'error');
+  const hasCancelable = isRunning || hasPausedOrError;
+  bpPauseBtn.disabled = !isRunning;
+  bpResumeBtn.disabled = !hasPausedOrError && !stats.pausedAll;
+  bpCancelBtn.disabled = !hasCancelable;
   const totalSpeed = (stats.uploadSpeedBps || 0) + (stats.downloadSpeedBps || 0);
 
   bpDot.className = `bp-dot ${isRunning ? 'active' : isAllDone ? 'done' : ''}`;
@@ -899,14 +1733,18 @@ pauseAllBtn.addEventListener('click', () => window.api.pauseAll());
 resumeAllBtn.addEventListener('click', () => window.api.resumeAll());
 clearDoneBtn.addEventListener('click', () => window.api.clearCompleted());
 
+bpPauseBtn.addEventListener('click', () => window.api.pauseAll());
+bpResumeBtn.addEventListener('click', () => window.api.resumeAll());
+bpCancelBtn.addEventListener('click', () => window.api.cancelAll());
+
 toggleQueueBtn.addEventListener('click', () => {
   state.queueVisible = !state.queueVisible;
   localStorage.setItem('gdrive_queue_visible', String(state.queueVisible));
   applyQueueVisibilityUI();
 });
 
-toggleThemeBtn.addEventListener('click', () => {
-  state.theme = state.theme === 'light' ? 'dark' : 'light';
+themeSelect.addEventListener('change', () => {
+  state.theme = themeSelect.value;
   localStorage.setItem('gdrive_theme', state.theme);
   applyThemeUI();
 });

@@ -30,9 +30,11 @@
     },
     "files": [
       "src/**/*",
+      "assets/**/*",
       "package.json"
     ],
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -50,6 +52,7 @@
       ]
     },
     "mac": {
+      "icon": "assets/icon.png",
       "category": "public.app-category.utilities",
       "target": [
         {

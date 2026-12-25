@@ -97,17 +97,17 @@ async function getAbout() {
 }
 
 async function listFiles({ folderId = 'root', pageToken = '', search = '' } = {}) {
-  let q = 'trashed = false';
+  let q = folderId === 'trash' ? 'trashed = true' : 'trashed = false';
   if (search && search.trim()) {
     const escaped = search.trim().replace(/'/g, "\\'");
     q += ` and name contains '${escaped}'`;
-  } else {
+  } else if (folderId !== 'trash') {
     q += ` and '${folderId}' in parents`;
   }
 
   const params = new URLSearchParams({
     q,
-    fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,thumbnailLink)',
+    fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,thumbnailLink,webViewLink)',
     orderBy: 'folder,name',
     pageSize: '200',
     supportsAllDrives: 'true',
@@ -145,6 +145,75 @@ async function createFolder(name, parentId = 'root') {
       })
     }
   );
+}
+
+async function renameFile(fileId, newName) {
+  return apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: newName })
+    }
+  );
+}
+
+async function trashFile(fileId) {
+  return apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,trashed`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: true })
+    }
+  );
+}
+
+async function restoreFile(fileId) {
+  return apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,trashed`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: false })
+    }
+  );
+}
+
+async function deletePermanentFile(fileId) {
+  return apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
+    {
+      method: 'DELETE'
+    }
+  );
+}
+
+async function emptyTrash() {
+  return apiRequest('https://www.googleapis.com/drive/v3/files/trash', {
+    method: 'DELETE'
+  });
+}
+
+async function moveFile(fileId, newParentId, oldParents) {
+  let removeParents = Array.isArray(oldParents) ? oldParents.join(',') : (oldParents || '');
+  if (!removeParents) {
+    const meta = await apiRequest(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=parents`
+    );
+    removeParents = (meta.parents || []).join(',');
+  }
+  const params = new URLSearchParams({
+    addParents: newParentId,
+    supportsAllDrives: 'true',
+    fields: 'id,name,parents'
+  });
+  if (removeParents) params.set('removeParents', removeParents);
+  return apiRequest(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?${params.toString()}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({})
+  });
 }
 
 /**
@@ -422,6 +491,18 @@ async function uploadEmptyFile({ fileName, parentId }) {
 /**
  * Unlimited-speed Resumable Upload with large chunks and automatic retry/resume.
  */
+function isRateLimitOrRetryable(err) {
+  if (!err) return false;
+  if (!err.statusCode || err.statusCode >= 500 || err.statusCode === 429 || err.statusCode === 408) {
+    return true;
+  }
+  if (err.statusCode === 403) {
+    const msg = (err.message || '').toLowerCase();
+    return msg.includes('rate limit') || msg.includes('ratelimitexceeded') || msg.includes('userratelimitexceeded');
+  }
+  return false;
+}
+
 async function uploadFileResumable({
   filePath,
   fileName,
@@ -469,12 +550,12 @@ async function uploadFileResumable({
       if (err.message === 'ABORTED' || signal?.aborted) {
         throw new Error('ABORTED');
       }
-      const isRetryable = !err.statusCode || err.statusCode >= 500 || err.statusCode === 429 || err.statusCode === 408;
-      if (!isRetryable || retries >= maxRetries) {
+      if (!isRateLimitOrRetryable(err) || retries >= maxRetries) {
         throw err;
       }
       retries++;
-      await sleep(Math.min(1000 * Math.pow(2, retries), 30000));
+      const jitter = Math.floor(Math.random() * 1000);
+      await sleep(Math.min(1200 * Math.pow(2, retries) + jitter, 32000));
       try {
         offset = await queryUploadOffset(uploadUrl, fileSize);
       } catch {
@@ -725,8 +806,16 @@ async function downloadFile({
   }
 }
 
-async function fetchThumbnailDataUrl(fileId, thumbnailLink) {
+async function fetchThumbnailDataUrl(fileId, thumbnailLink, size = 0) {
   if (!thumbnailLink) return null;
+  let targetUrl = thumbnailLink;
+  if (size > 0) {
+    if (/=s\d+/.test(targetUrl)) {
+      targetUrl = targetUrl.replace(/=s\d+[^&]*/, `=s${size}`);
+    } else if (/=[wh]\d+/.test(targetUrl)) {
+      targetUrl = targetUrl.replace(/=[wh]\d+[^&]*/, `=s${size}`);
+    }
+  }
   const token = await getValidAccessToken();
 
   const fetchUrl = (urlStr, withAuth, redirects = 0) =>
@@ -779,9 +868,9 @@ async function fetchThumbnailDataUrl(fileId, thumbnailLink) {
     });
 
   // Try without auth first (for public/lh3 signed URLs), then with Bearer token
-  let dataUrl = await fetchUrl(thumbnailLink, false);
+  let dataUrl = await fetchUrl(targetUrl, false);
   if (!dataUrl) {
-    dataUrl = await fetchUrl(thumbnailLink, true);
+    dataUrl = await fetchUrl(targetUrl, true);
   }
   return dataUrl;
 }
@@ -791,6 +880,12 @@ module.exports = {
   getAbout,
   listFiles,
   createFolder,
+  renameFile,
+  trashFile,
+  restoreFile,
+  deletePermanentFile,
+  emptyTrash,
+  moveFile,
   ensureFolderPath,
   listFolderRecursive,
   uploadFileResumable,

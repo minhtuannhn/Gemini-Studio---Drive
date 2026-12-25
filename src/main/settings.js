@@ -30,6 +30,8 @@ function loadSettings() {
     return {
       ...defaults,
       ...parsed,
+      clientId: parsed.clientId || defaults.clientId,
+      clientSecret: parsed.clientSecret || defaults.clientSecret,
       concurrency: clampInt(parsed.concurrency ?? defaults.concurrency, 1, 32),
       downloadSegments: clampInt(parsed.downloadSegments ?? defaults.downloadSegments, 1, 16),
       uploadChunkSizeMB: [8, 16, 32, 64].includes(Number(parsed.uploadChunkSizeMB))

@@ -1,8 +1,11 @@
 const path = require('path');
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
 const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
 const { loadSettings, saveSettings } = require('./settings');
-const { loginWithGoogle, getUserInfo, logout, isLoggedIn } = require('./oauth');
-const { getAbout, listFiles, createFolder, fetchThumbnailDataUrl } = require('./drive-api');
+const { loginWithGoogle, getUserInfo, logout, isLoggedIn, getValidAccessToken } = require('./oauth');
+const { getAbout, listFiles, createFolder, renameFile, trashFile, restoreFile, deletePermanentFile, emptyTrash, moveFile, fetchThumbnailDataUrl } = require('./drive-api');
 const { TransferManager } = require('./transfer-manager');
 
 const thumbnailCache = new Map();
@@ -12,10 +15,77 @@ let transferManager = null;
 let tray = null;
 let isQuitting = false;
 let latestStats = { activeCount: 0, queuedCount: 0, uploadSpeedBps: 0, downloadSpeedBps: 0 };
+let mediaServer = null;
+let mediaPort = 0;
+const mediaSecret = crypto.randomBytes(16).toString('hex');
+
+function ensureMediaServer() {
+  if (mediaServer) return Promise.resolve(mediaPort);
+  return new Promise((resolve, reject) => {
+    mediaServer = http.createServer(async (req, res) => {
+      try {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        if (u.pathname !== '/stream' || u.searchParams.get('secret') !== mediaSecret) {
+          res.writeHead(403);
+          return res.end('Forbidden');
+        }
+        const fileId = u.searchParams.get('id');
+        if (!fileId) {
+          res.writeHead(400);
+          return res.end('Missing fileId');
+        }
+        const token = await getValidAccessToken();
+        const headers = { Authorization: `Bearer ${token}` };
+        if (req.headers.range) {
+          headers.Range = req.headers.range;
+        }
+
+        const driveReq = https.request(
+          {
+            hostname: 'www.googleapis.com',
+            path: `/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+            method: 'GET',
+            headers
+          },
+          (driveRes) => {
+            const passHeaders = {};
+            for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+              if (driveRes.headers[k]) passHeaders[k] = driveRes.headers[k];
+            }
+            res.writeHead(driveRes.statusCode || 200, passHeaders);
+            driveRes.pipe(res);
+          }
+        );
+        driveReq.on('error', () => {
+          if (!res.headersSent) res.writeHead(502);
+          res.end();
+        });
+        req.on('close', () => driveReq.destroy());
+        driveReq.end();
+      } catch {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      }
+    });
+    mediaServer.listen(0, '127.0.0.1', () => {
+      mediaPort = mediaServer.address().port;
+      resolve(mediaPort);
+    });
+    mediaServer.on('error', reject);
+  });
+}
+
+function getAppIconPath() {
+  return path.join(__dirname, '..', '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+}
 
 function createTrayIcon() {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#2563eb"/><path d="M17.5 5L8 18h7l-1.5 9L24 14h-7l.5-9z" fill="#ffffff"/></svg>`;
-  return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`).resize({ width: 16, height: 16 });
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'tray.png';
+  const img = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'assets', iconFile));
+  if (process.platform === 'darwin') {
+    return img.resize({ width: 18, height: 18 });
+  }
+  return img;
 }
 
 function formatTraySpeed(bps) {
@@ -99,6 +169,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     title: 'Gemini Studio - Drive',
+    icon: getAppIconPath(),
     backgroundColor: '#0b0f19',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
@@ -154,8 +225,14 @@ app.on('before-quit', () => {
 app.on('window-all-closed', () => {
   if (isQuitting) {
     if (transferManager) transferManager.destroy();
+    if (mediaServer) mediaServer.close();
     if (process.platform !== 'darwin') app.quit();
   }
+});
+
+ipcMain.handle('media:getPreviewUrl', async (_event, fileId) => {
+  const port = await ensureMediaServer();
+  return `http://127.0.0.1:${port}/stream?id=${encodeURIComponent(fileId)}&secret=${mediaSecret}`;
 });
 
 // --- Settings IPC ---
@@ -229,15 +306,40 @@ ipcMain.handle('drive:createFolder', async (_event, { name, parentId }) => {
   return createFolder(name, parentId || 'root');
 });
 
-ipcMain.handle('drive:getThumbnail', async (_event, { fileId, thumbnailLink }) => {
-  if (thumbnailCache.has(fileId)) return thumbnailCache.get(fileId);
-  const dataUrl = await fetchThumbnailDataUrl(fileId, thumbnailLink);
+ipcMain.handle('drive:rename', async (_event, { fileId, newName }) => {
+  return renameFile(fileId, newName);
+});
+
+ipcMain.handle('drive:trash', async (_event, { fileId }) => {
+  return trashFile(fileId);
+});
+
+ipcMain.handle('drive:restore', async (_event, { fileId }) => {
+  return restoreFile(fileId);
+});
+
+ipcMain.handle('drive:deletePermanent', async (_event, { fileId }) => {
+  return deletePermanentFile(fileId);
+});
+
+ipcMain.handle('drive:emptyTrash', async () => {
+  return emptyTrash();
+});
+
+ipcMain.handle('drive:move', async (_event, { fileId, newParentId, oldParents }) => {
+  return moveFile(fileId, newParentId, oldParents);
+});
+
+ipcMain.handle('drive:getThumbnail', async (_event, { fileId, thumbnailLink, size = 0 }) => {
+  const cacheKey = `${fileId}:${size || 'default'}`;
+  if (thumbnailCache.has(cacheKey)) return thumbnailCache.get(cacheKey);
+  const dataUrl = await fetchThumbnailDataUrl(fileId, thumbnailLink, size);
   if (dataUrl) {
-    if (thumbnailCache.size > 400) {
+    if (thumbnailCache.size > 500) {
       const firstKey = thumbnailCache.keys().next().value;
       thumbnailCache.delete(firstKey);
     }
-    thumbnailCache.set(fileId, dataUrl);
+    thumbnailCache.set(cacheKey, dataUrl);
   }
   return dataUrl;
 });
@@ -263,4 +365,5 @@ ipcMain.handle('transfer:resume', (_event, id) => transferManager?.resumeTask(id
 ipcMain.handle('transfer:cancel', (_event, id) => transferManager?.cancelTask(id));
 ipcMain.handle('transfer:pauseAll', () => transferManager?.pauseAll());
 ipcMain.handle('transfer:resumeAll', () => transferManager?.resumeAll());
+ipcMain.handle('transfer:cancelAll', () => transferManager?.cancelAll());
 ipcMain.handle('transfer:clearCompleted', () => transferManager?.clearCompleted());

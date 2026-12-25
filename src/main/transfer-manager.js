@@ -293,12 +293,13 @@ class TransferManager extends EventEmitter {
 
   pauseAll() {
     this.pausedAll = true;
-    for (const id of this.activeIds) {
-      const t = this.tasks.get(id);
-      if (t) {
+    for (const t of this.tasks.values()) {
+      if (t.status === 'active' || t.status === 'queued') {
         t.status = 'paused';
         t.speedBps = 0;
       }
+    }
+    for (const id of this.activeIds) {
       this.controllers.get(id)?.abort();
     }
     this._emitState();
@@ -307,13 +308,29 @@ class TransferManager extends EventEmitter {
   resumeAll() {
     this.pausedAll = false;
     for (const t of this.tasks.values()) {
-      if (t.status === 'paused') {
+      if (t.status === 'paused' || t.status === 'error') {
         t.status = 'queued';
+        t.error = null;
         t.transferredBytes = 0;
         t._lastBytes = 0;
       }
     }
     this._pump();
+    this._emitState();
+  }
+
+  cancelAll() {
+    this.pausedAll = false;
+    for (const t of this.tasks.values()) {
+      if (t.status === 'active') {
+        t.status = 'cancelled';
+        t.speedBps = 0;
+        this.controllers.get(t.id)?.abort();
+      } else if (t.status === 'queued' || t.status === 'paused') {
+        t.status = 'cancelled';
+        t.speedBps = 0;
+      }
+    }
     this._emitState();
   }
 

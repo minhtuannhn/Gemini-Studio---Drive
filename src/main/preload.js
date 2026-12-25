@@ -21,8 +21,16 @@ contextBridge.exposeInMainWorld('api', {
   // Drive
   listFiles: (params) => ipcRenderer.invoke('drive:list', params),
   createFolder: (name, parentId) => ipcRenderer.invoke('drive:createFolder', { name, parentId }),
-  getThumbnail: (fileId, thumbnailLink) =>
-    ipcRenderer.invoke('drive:getThumbnail', { fileId, thumbnailLink }),
+  renameFile: (fileId, newName) => ipcRenderer.invoke('drive:rename', { fileId, newName }),
+  trashFile: (fileId) => ipcRenderer.invoke('drive:trash', { fileId }),
+  restoreFile: (fileId) => ipcRenderer.invoke('drive:restore', { fileId }),
+  deletePermanentFile: (fileId) => ipcRenderer.invoke('drive:deletePermanent', { fileId }),
+  emptyTrash: () => ipcRenderer.invoke('drive:emptyTrash'),
+  moveFile: (fileId, newParentId, oldParents) =>
+    ipcRenderer.invoke('drive:move', { fileId, newParentId, oldParents }),
+  getThumbnail: (fileId, thumbnailLink, size = 0) =>
+    ipcRenderer.invoke('drive:getThumbnail', { fileId, thumbnailLink, size }),
+  getMediaPreviewUrl: (fileId) => ipcRenderer.invoke('media:getPreviewUrl', fileId),
 
   // Transfers
   getTransferState: () => ipcRenderer.invoke('transfer:getState'),
@@ -35,6 +43,7 @@ contextBridge.exposeInMainWorld('api', {
   cancelTransfer: (id) => ipcRenderer.invoke('transfer:cancel', id),
   pauseAll: () => ipcRenderer.invoke('transfer:pauseAll'),
   resumeAll: () => ipcRenderer.invoke('transfer:resumeAll'),
+  cancelAll: () => ipcRenderer.invoke('transfer:cancelAll'),
   clearCompleted: () => ipcRenderer.invoke('transfer:clearCompleted'),
 
   // Events

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:* https: data:; media-src 'self' http://127.0.0.1:*;" />
   <title>Gemini Studio - Drive</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -12,32 +12,16 @@
     <div class="drop-overlay-box">
       <div class="drop-icon">📂</div>
       <h2>Thả File hoặc Thư mục vào đây để Upload</h2>
-      <p>Hỗ trợ kéo thả nhiều thư mục lồng nhau — Tự động giữ nguyên cấu trúc</p>
+      <p id="dropOverlayTarget">Hỗ trợ kéo thả nhiều thư mục lồng nhau — Tự động giữ nguyên cấu trúc</p>
     </div>
   </div>
 
   <header class="topbar">
     <div class="brand">
-      <div class="brand-logo">⚡</div>
+      <div class="brand-logo"><img src="../../assets/icon.png" alt="Logo" class="brand-logo-img" /></div>
       <div>
         <div class="brand-title">Gemini Studio - Drive</div>
         <div class="brand-sub">Unlimited Speed • Multi-Thread</div>
-      </div>
-    </div>
-
-    <div class="speed-pills">
-      <div class="pill upload-pill" title="Tốc độ Upload tổng">
-        <span class="arrow">↑</span>
-        <span id="totalUploadSpeed">0 MB/s</span>
-      </div>
-      <div class="pill download-pill" title="Tốc độ Download tổng">
-        <span class="arrow">↓</span>
-        <span id="totalDownloadSpeed">0 MB/s</span>
-      </div>
-      <div class="pill thread-pill" title="Điều chỉnh nhanh số luồng kết nối">
-        <span>Luồng:</span>
-        <input id="quickThreadInput" type="number" min="1" max="32" value="6" />
-        <span id="activeThreadBadge" class="muted">(0 chạy)</span>
       </div>
     </div>
 
@@ -48,7 +32,11 @@
       </div>
       <button id="authBtn" class="btn btn-primary">Đăng nhập Google</button>
       <div class="tool-divider"></div>
-      <button id="toggleThemeBtn" class="btn btn-ghost" title="Chuyển giao diện Sáng / Tối">☀️ Sáng</button>
+      <select id="themeSelect" class="select-input select-sm" title="Chọn giao diện (Skin)">
+        <option value="dark">🌙 Tối</option>
+        <option value="light">☀️ Sáng</option>
+        <option value="noel">🎄 Noel Đỏ Đen</option>
+      </select>
       <button id="toggleQueueBtn" class="btn btn-secondary" title="Ẩn/Hiện hàng đợi truyền tải">📋 Ẩn hàng đợi</button>
       <button id="settingsBtn" class="btn btn-ghost" title="Cài đặt">⚙ Cài đặt</button>
     </div>
@@ -57,17 +45,22 @@
   <main class="workspace">
     <!-- Left: Drive Explorer & Dropzone -->
     <section class="panel explorer-panel">
-      <div id="dropZone" class="dropzone">
-        <div class="dropzone-left">
-          <span class="dz-icon">☁️</span>
-          <div>
-            <strong>Kéo & thả File hoặc Thư mục vào đây để Upload</strong>
-            <div class="muted small">Upload vào thư mục Drive đang mở • Không giới hạn tốc độ</div>
+      <div class="explorer-top-row">
+        <div id="favoritesBox" class="favorites-box">
+          <div class="fav-header">
+            <div class="fav-header-left">
+              <span class="fav-title"><span class="fav-star">★</span> Danh sách yêu thích</span>
+              <span id="favCount" class="muted small">0</span>
+            </div>
+            <div class="fav-actions">
+              <button id="openTrashBtn" class="btn-queue-icon btn-trash-fav" title="Mở Thùng rác Google Drive">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+              </button>
+            </div>
           </div>
-        </div>
-        <div class="dropzone-actions">
-          <button id="pickFilesBtn" class="btn btn-secondary">Chọn File</button>
-          <button id="pickFoldersBtn" class="btn btn-secondary">Chọn Thư mục</button>
+          <div id="favoritesList" class="fav-list">
+            <span class="muted small">Chuột phải vào file/thư mục để thêm</span>
+          </div>
         </div>
       </div>
 
@@ -99,12 +92,15 @@
 
           <div class="tool-group">
             <div class="view-toggle" role="group" aria-label="Chế độ hiển thị">
-              <button id="viewListBtn" class="btn-toggle active" title="Chế độ danh sách">☰</button>
+              <button id="viewListBtn" class="btn-toggle active" title="Chế độ danh sách chi tiết">☰</button>
+              <button id="viewCompactBtn" class="btn-toggle" title="Chế độ danh sách nhiều cột (Compact)">☷</button>
               <button id="viewGridBtn" class="btn-toggle" title="Chế độ lưới (Grid)">⊞</button>
             </div>
             <div class="tool-divider"></div>
             <button id="newFolderBtn" class="btn btn-secondary btn-sm">+ Thư mục</button>
+            <button id="emptyTrashBtn" class="btn btn-danger btn-sm hidden" title="Xóa vĩnh viễn toàn bộ thùng rác">🧹 Dọn sạch thùng rác</button>
             <button id="refreshBtn" class="btn btn-secondary btn-sm" title="Làm mới">↻</button>
+            <button id="multiSelectBtn" class="btn btn-secondary btn-sm" title="Bật/tắt chế độ chọn nhiều">☑ Chọn nhiều</button>
             <button id="downloadSelectedBtn" class="btn btn-primary btn-sm" disabled>↓ Tải đã chọn</button>
           </div>
         </div>
@@ -118,18 +114,18 @@
               <th>Tên</th>
               <th class="col-size">Kích thước</th>
               <th class="col-date">Cập nhật</th>
-              <th class="col-act">Thao tác</th>
             </tr>
           </thead>
           <tbody id="fileListBody">
             <tr>
-              <td colspan="5" class="empty-state">
+              <td colspan="4" class="empty-state">
                 Vui lòng cấu hình OAuth & đăng nhập Google Drive để duyệt file.
               </td>
             </tr>
           </tbody>
         </table>
         <div id="fileGrid" class="file-grid hidden"></div>
+        <div id="fileCompact" class="file-compact hidden"></div>
       </div>
     </section>
 
@@ -141,11 +137,26 @@
           <div id="queueSummary" class="muted small">0 đang chạy • 0 chờ • 0 xong</div>
         </div>
         <div class="queue-controls">
-          <button id="openDownloadDirBtn" class="btn btn-secondary btn-sm" title="Mở thư mục tải về">📂 Mở thư mục</button>
-          <button id="pauseAllBtn" class="btn btn-ghost btn-sm">Tạm dừng</button>
-          <button id="resumeAllBtn" class="btn btn-ghost btn-sm">Tiếp tục</button>
-          <button id="clearDoneBtn" class="btn btn-ghost btn-sm">Xóa đã xong</button>
+          <button id="openDownloadDirBtn" class="btn-queue-icon" title="Mở thư mục tải về">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v2"/><path d="M5 19h14a2 2 0 0 0 1.93-1.48l1.6-6A1.5 1.5 0 0 0 21.08 9.6H7.5a1.5 1.5 0 0 0-1.45 1.12L4.2 17.6A2 2 0 0 0 5 19z"/></svg>
+          </button>
+          <button id="pauseAllBtn" class="btn-queue-icon" title="Tạm dừng tất cả">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          </button>
+          <button id="resumeAllBtn" class="btn-queue-icon" title="Tiếp tục tất cả">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          </button>
+          <button id="clearDoneBtn" class="btn-queue-icon" title="Xóa các mục đã xong">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>
         </div>
+      </div>
+
+      <div id="queueTabs" class="queue-tabs">
+        <button class="queue-tab active" data-tab="all">Tất cả <span id="tabCountAll" class="tab-badge">0</span></button>
+        <button class="queue-tab" data-tab="active">Đang chạy <span id="tabCountActive" class="tab-badge">0</span></button>
+        <button class="queue-tab" data-tab="completed">Đã xong <span id="tabCountCompleted" class="tab-badge">0</span></button>
+        <button class="queue-tab" data-tab="error">Lỗi <span id="tabCountError" class="tab-badge">0</span></button>
       </div>
 
       <div id="transferList" class="transfer-list">
@@ -223,7 +234,7 @@
           </div>
           <div class="form-stack">
             <label>Client Secret</label>
-            <input id="setClientSecret" type="password" class="text-input" placeholder="GOCSPX-..." />
+            <input id="setClientSecret" type="text" class="text-input" placeholder="GOCSPX-..." />
           </div>
           <details class="oauth-guide">
             <summary>Hướng dẫn lấy Client ID & Secret (Giao diện Google Auth Platform mới)</summary>
@@ -278,15 +289,73 @@
     </div>
   </div>
 
+  <!-- Rename Modal -->
+  <div id="renameModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>Đổi tên</h2>
+        <button id="closeRenameBtn" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="renameInput" type="text" class="text-input" placeholder="Nhập tên mới..." />
+      </div>
+      <div class="modal-footer">
+        <button id="confirmRenameBtn" class="btn btn-primary">Lưu tên mới</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Confirm Modal -->
+  <div id="deleteModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>Xác nhận xóa</h2>
+        <button id="closeDeleteBtn" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="deleteConfirmMsg" style="margin:0; line-height:1.5;"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelDeleteBtn" class="btn btn-secondary">Hủy</button>
+        <button id="confirmDeleteBtn" class="btn btn-secondary">Chuyển vào thùng rác</button>
+        <button id="confirmPermanentDeleteBtn" class="btn btn-danger">Xóa vĩnh viễn</button>
+      </div>
+    </div>
+  </div>
+
   <footer id="bottomProgress" class="bottom-progress">
     <div class="bp-info">
       <div class="bp-left">
         <span id="bpDot" class="bp-dot"></span>
         <span id="bpLabel" class="bp-label">Sẵn sàng</span>
       </div>
+      <div class="bp-center">
+        <div class="speed-pills speed-pills-compact">
+          <div class="pill upload-pill" title="Tốc độ Upload tổng">
+            <span class="arrow">↑</span>
+            <span id="totalUploadSpeed">0 MB/s</span>
+          </div>
+          <div class="pill download-pill" title="Tốc độ Download tổng">
+            <span class="arrow">↓</span>
+            <span id="totalDownloadSpeed">0 MB/s</span>
+          </div>
+          <div class="pill thread-pill" title="Điều chỉnh nhanh số luồng kết nối">
+            <span>Luồng:</span>
+            <input id="quickThreadInput" type="number" min="1" max="32" value="6" />
+            <span id="activeThreadBadge" class="muted">(0 chạy)</span>
+          </div>
+        </div>
+      </div>
       <div class="bp-right">
         <span id="bpBytes" class="bp-bytes">0 B / 0 B</span>
         <span id="bpPercent" class="bp-percent">0%</span>
+        <div class="bp-actions">
+          <button id="bpPauseBtn" class="btn btn-secondary btn-xs" title="Tạm dừng tất cả">⏸ Dừng</button>
+          <button id="bpResumeBtn" class="btn btn-secondary btn-xs" title="Tiếp tục tất cả">▶ Tiếp tục</button>
+          <button id="bpCancelBtn" class="btn btn-danger-ghost btn-xs" title="Hủy toàn bộ tiến trình đang chạy/chờ">✕ Hủy</button>
+        </div>
       </div>
     </div>
     <div class="bp-track">
@@ -295,19 +364,94 @@
   </footer>
 
   <div id="contextMenu" class="context-menu hidden">
-    <button id="ctxDownloadBtn" class="ctx-item ctx-primary">
-      <span class="ctx-icon">⬇</span>
-      <span id="ctxDownloadText">Tải xuống</span>
+    <button id="ctxNewFolderBtn" class="ctx-item hidden">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+      </span>
+      <span>Tạo thư mục</span>
     </button>
     <button id="ctxOpenFolderBtn" class="ctx-item hidden">
-      <span class="ctx-icon">📁</span>
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v2"/><path d="M5 19h14a2 2 0 0 0 1.93-1.48l1.6-6A1.5 1.5 0 0 0 21.08 9.6H7.5a1.5 1.5 0 0 0-1.45 1.12L4.2 17.6A2 2 0 0 0 5 19z"/></svg>
+      </span>
       <span>Mở thư mục</span>
     </button>
-    <div class="ctx-sep"></div>
-    <button id="ctxToggleSelectBtn" class="ctx-item">
-      <span class="ctx-icon">☑</span>
-      <span id="ctxToggleSelectText">Chọn mục này</span>
+    <button id="ctxOpenDriveBtn" class="ctx-item">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+      </span>
+      <span>Mở trong Google Drive</span>
     </button>
+    <div class="ctx-sep"></div>
+    <button id="ctxDownloadBtn" class="ctx-item ctx-primary">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </span>
+      <span id="ctxDownloadText">Tải xuống</span>
+    </button>
+    <button id="ctxToggleFavBtn" class="ctx-item">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="#fbbf24" stroke="#fbbf24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      </span>
+      <span id="ctxToggleFavText">Thêm vào yêu thích</span>
+    </button>
+    <div class="ctx-sep"></div>
+    <button id="ctxCutBtn" class="ctx-item">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+      </span>
+      <span id="ctxCutText">Cắt (Ctrl+X)</span>
+    </button>
+    <button id="ctxPasteBtn" class="ctx-item hidden">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+      </span>
+      <span id="ctxPasteText">Dán vào đây (Ctrl+V)</span>
+    </button>
+    <button id="ctxRenameBtn" class="ctx-item">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+      </span>
+      <span>Đổi tên</span>
+    </button>
+    <button id="ctxDeleteBtn" class="ctx-item ctx-danger">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+      </span>
+      <span id="ctxDeleteText">Xóa</span>
+    </button>
+    <button id="ctxRestoreBtn" class="ctx-item ctx-primary hidden">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+      </span>
+      <span>Khôi phục</span>
+    </button>
+    <button id="ctxPermanentDeleteBtn" class="ctx-item ctx-danger">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+      </span>
+      <span id="ctxPermanentDeleteText">Xóa vĩnh viễn</span>
+    </button>
+  </div>
+
+  <!-- Media Preview Modal (Image & Video) -->
+  <div id="mediaModal" class="media-modal hidden">
+    <div id="mediaBackdrop" class="media-backdrop"></div>
+    <div class="media-topbar">
+      <div id="mediaTitle" class="media-title"></div>
+      <div class="media-actions">
+        <button id="mediaDownloadBtn" class="btn btn-primary btn-sm">⬇ Tải xuống</button>
+        <button id="mediaOpenDriveBtn" class="btn btn-secondary btn-sm">🌐 Mở trong Drive</button>
+        <button id="closeMediaBtn" class="btn btn-ghost">✕</button>
+      </div>
+    </div>
+    <button id="mediaPrevBtn" class="media-nav media-prev" title="Trước (←)">‹</button>
+    <div id="mediaStage" class="media-stage">
+      <div id="mediaLoading" class="media-loading hidden">Đang tải...</div>
+      <img id="mediaImg" class="media-content hidden" alt="" />
+      <video id="mediaVideo" class="media-content hidden" controls autoplay></video>
+    </div>
+    <button id="mediaNextBtn" class="media-nav media-next" title="Tiếp (→)">›</button>
   </div>
 
   <div id="toastContainer" class="toast-container"></div>
