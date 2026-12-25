@@ -54,7 +54,6 @@ const heroMeta = document.getElementById('heroMeta');
 const authBtn = document.getElementById('authBtn');
 const themeSelect = document.getElementById('themeSelect');
 const toggleQueueBtn = document.getElementById('toggleQueueBtn');
-const workspaceEl = document.querySelector('.workspace');
 const queuePanelEl = document.querySelector('.queue-panel');
 const userChip = document.getElementById('userChip');
 const userEmail = document.getElementById('userEmail');
@@ -312,7 +311,6 @@ function applyThemeUI() {
 
 function applyQueueVisibilityUI() {
   queuePanelEl.classList.toggle('hidden', !state.queueVisible);
-  workspaceEl.classList.toggle('queue-hidden', !state.queueVisible);
   toggleQueueBtn.textContent = state.queueVisible ? '📋 Ẩn hàng đợi' : '📋 Hiện hàng đợi';
 }
 
