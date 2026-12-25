@@ -16,92 +16,126 @@
     </div>
   </div>
 
+  <!-- Top Navigation Bar (Glint Style) -->
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-logo"><img src="../../assets/icon.png" alt="Logo" class="brand-logo-img" /></div>
-      <div>
-        <div class="brand-title">Gemini Studio - Drive</div>
-        <div class="brand-sub">Unlimited Speed • Multi-Thread</div>
+    <div class="topbar-left">
+      <div class="brand-logo" title="Gemini Studio - Drive">
+        <img src="../../assets/icon.png" alt="Logo" class="brand-logo-img" />
+      </div>
+      <div class="nav-arrows">
+        <button id="navBackBtn" class="btn-nav" title="Quay lại" disabled>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button id="navForwardBtn" class="btn-nav" title="Tiến tới" disabled>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+        <button id="navUpBtn" class="btn-nav" title="Lên thư mục cha" disabled>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+        <button id="refreshBtn" class="btn-nav" title="Làm mới">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
       </div>
     </div>
 
-    <div class="topbar-actions">
-      <div id="userChip" class="user-chip hidden">
-        <span id="userEmail" class="user-email"></span>
-        <span id="quotaText" class="quota-text"></span>
-      </div>
-      <button id="authBtn" class="btn btn-primary">Đăng nhập Google</button>
-      <div class="tool-divider"></div>
+    <div class="address-bar">
+      <span class="addr-icon">☁️</span>
+      <div id="breadcrumbs" class="breadcrumbs"></div>
+    </div>
+
+    <div class="topbar-right">
+      <input id="searchInput" type="search" placeholder="🔍 Tìm trên Drive..." class="search-input" />
       <select id="themeSelect" class="select-input select-sm" title="Chọn giao diện (Skin)">
         <option value="dark">🌙 Tối</option>
         <option value="light">☀️ Sáng</option>
-        <option value="noel">🎄 Noel Đỏ Đen</option>
+        <option value="noel">🎄 Noel</option>
       </select>
-      <button id="toggleQueueBtn" class="btn btn-secondary" title="Ẩn/Hiện hàng đợi truyền tải">📋 Ẩn hàng đợi</button>
-      <button id="settingsBtn" class="btn btn-ghost" title="Cài đặt">⚙ Cài đặt</button>
+      <button id="settingsBtn" class="btn-nav" title="Cài đặt">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+      <button id="authBtn" class="btn btn-primary btn-sm">Đăng nhập</button>
     </div>
   </header>
 
+  <!-- 3-Column Workspace -->
   <main class="workspace">
-    <!-- Left: Drive Explorer & Dropzone -->
-    <section class="panel explorer-panel">
-      <div class="explorer-top-row">
-        <div id="favoritesBox" class="favorites-box">
-          <div class="fav-header">
-            <div class="fav-header-left">
-              <span class="fav-title"><span class="fav-star">★</span> Danh sách yêu thích</span>
-              <span id="favCount" class="muted small">0</span>
-            </div>
-            <div class="fav-actions">
-              <button id="openTrashBtn" class="btn-queue-icon btn-trash-fav" title="Mở Thùng rác Google Drive">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-              </button>
-            </div>
-          </div>
-          <div id="favoritesList" class="fav-list">
-            <span class="muted small">Chuột phải vào file/thư mục để thêm</span>
-          </div>
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-section">
+        <div class="sidebar-title">
+          <span>★ Yêu thích</span>
+          <span id="favCount" class="sidebar-badge">0</span>
+        </div>
+        <div id="favoritesList" class="sidebar-fav-list">
+          <div class="muted small" style="padding: 4px 8px;">Chuột phải để thêm</div>
         </div>
       </div>
 
-      <div class="explorer-toolbar">
-        <div id="breadcrumbs" class="breadcrumbs"></div>
-        <div class="explorer-tools">
-          <div class="tool-group">
-            <input id="searchInput" type="search" placeholder="🔍 Tìm file trên Drive..." class="search-input" />
-            <select id="filterTypeSelect" class="select-input select-sm" title="Lọc theo định dạng">
-              <option value="all">Tất cả loại</option>
-              <option value="folder">📁 Thư mục</option>
-              <option value="image">🖼️ Hình ảnh</option>
-              <option value="video">🎬 Video</option>
-              <option value="audio">🎵 Âm thanh</option>
-              <option value="document">📄 Tài liệu / PDF</option>
-              <option value="archive">📦 File nén</option>
-              <option value="other">📎 Khác</option>
-            </select>
-            <select id="sortSelect" class="select-input select-sm" title="Sắp xếp">
-              <option value="name_asc">Tên (A → Z)</option>
-              <option value="name_desc">Tên (Z → A)</option>
-              <option value="date_desc">Mới nhất</option>
-              <option value="date_asc">Cũ nhất</option>
-              <option value="size_desc">Lớn nhất</option>
-              <option value="size_asc">Nhỏ nhất</option>
-              <option value="type_asc">Theo định dạng</option>
-            </select>
-          </div>
+      <div class="sidebar-section">
+        <div class="sidebar-title">Truy cập nhanh</div>
+        <button id="sideMyDriveBtn" class="sidebar-item active">
+          <span class="si-icon">🏠</span>
+          <span>My Drive</span>
+        </button>
+        <button id="openTrashBtn" class="sidebar-item">
+          <span class="si-icon">🗑️</span>
+          <span>Thùng rác</span>
+        </button>
+      </div>
 
-          <div class="tool-group">
-            <div class="view-toggle" role="group" aria-label="Chế độ hiển thị">
-              <button id="viewListBtn" class="btn-toggle active" title="Chế độ danh sách chi tiết">☰</button>
-              <button id="viewCompactBtn" class="btn-toggle" title="Chế độ danh sách nhiều cột (Compact)">☷</button>
-              <button id="viewGridBtn" class="btn-toggle" title="Chế độ lưới (Grid)">⊞</button>
-            </div>
-            <div class="tool-divider"></div>
-            <button id="newFolderBtn" class="btn btn-secondary btn-sm">+ Thư mục</button>
-            <button id="emptyTrashBtn" class="btn btn-danger btn-sm hidden" title="Xóa vĩnh viễn toàn bộ thùng rác">🧹 Dọn sạch thùng rác</button>
-            <button id="refreshBtn" class="btn btn-secondary btn-sm" title="Làm mới">↻</button>
-            <button id="multiSelectBtn" class="btn btn-secondary btn-sm" title="Bật/tắt chế độ chọn nhiều">☑ Chọn nhiều</button>
-            <button id="downloadSelectedBtn" class="btn btn-primary btn-sm" disabled>↓ Tải đã chọn</button>
+      <div class="sidebar-section sidebar-storage">
+        <div class="sidebar-title">Google Drive</div>
+        <div id="userChip" class="storage-card hidden">
+          <div id="userEmail" class="storage-email"></div>
+          <div class="storage-bar-bg">
+            <div id="storageBarFill" class="storage-bar-fill" style="width: 0%"></div>
+          </div>
+          <div id="quotaText" class="quota-text"></div>
+        </div>
+        <div id="storageLoggedOut" class="muted small" style="padding: 2px 6px;">Chưa đăng nhập</div>
+      </div>
+    </aside>
+
+    <!-- Center Main Explorer -->
+    <section class="panel explorer-panel">
+      <div class="folder-hero">
+        <div class="folder-hero-left">
+          <div id="heroIcon" class="hero-icon">📁</div>
+          <div>
+            <div id="heroTitle" class="hero-title">My Drive</div>
+            <div id="heroMeta" class="hero-meta">0 mục</div>
+          </div>
+        </div>
+
+        <div id="categoryPills" class="category-pills">
+          <button class="cat-pill active" data-cat="all">🗂️ Tất cả <span id="catCountAll">0</span></button>
+          <button class="cat-pill" data-cat="folder">📁 Thư mục <span id="catCountFolder">0</span></button>
+          <button class="cat-pill" data-cat="image">🖼️ Ảnh <span id="catCountImage">0</span></button>
+          <button class="cat-pill" data-cat="video">🎬 Video <span id="catCountVideo">0</span></button>
+          <button class="cat-pill" data-cat="document">📄 Tài liệu <span id="catCountDoc">0</span></button>
+          <button class="cat-pill" data-cat="archive">📦 Nén <span id="catCountArch">0</span></button>
+        </div>
+      </div>
+
+      <div class="sort-bar">
+        <div class="sort-bar-left">
+          <span class="muted small">Sắp xếp:</span>
+          <div id="sortPills" class="sort-pills">
+            <button class="sort-pill active" data-field="name">Tên ↑</button>
+            <button class="sort-pill" data-field="date">Thời gian</button>
+            <button class="sort-pill" data-field="size">Kích thước</button>
+            <button class="sort-pill" data-field="type">Định dạng</button>
+          </div>
+          <select id="filterTypeSelect" class="hidden"><option value="all">all</option></select>
+          <select id="sortSelect" class="hidden"><option value="name_asc">name_asc</option></select>
+        </div>
+        <div class="sort-bar-right">
+          <button id="emptyTrashBtn" class="btn btn-danger btn-xs hidden" title="Xóa vĩnh viễn toàn bộ thùng rác">🧹 Dọn sạch thùng rác</button>
+          <button id="multiSelectBtn" class="btn btn-secondary btn-xs" title="Bật/tắt chế độ chọn nhiều">☑ Chọn nhiều</button>
+          <div class="view-toggle" role="group" aria-label="Chế độ hiển thị">
+            <button id="viewListBtn" class="btn-toggle active" title="Danh sách chi tiết">☰</button>
+            <button id="viewCompactBtn" class="btn-toggle" title="Danh sách nhiều cột">☷</button>
+            <button id="viewGridBtn" class="btn-toggle" title="Chế độ lưới (Grid)">⊞</button>
           </div>
         </div>
       </div>
@@ -119,7 +153,7 @@
           <tbody id="fileListBody">
             <tr>
               <td colspan="4" class="empty-state">
-                Vui lòng cấu hình OAuth & đăng nhập Google Drive để duyệt file.
+                Vui lòng nhấn "Đăng nhập" để duyệt và truyền tải file Google Drive.
               </td>
             </tr>
           </tbody>
@@ -129,7 +163,7 @@
       </div>
     </section>
 
-    <!-- Right: Transfer Queue -->
+    <!-- Right Panel: Transfer Queue -->
     <section class="panel queue-panel">
       <div class="queue-header">
         <div>
@@ -164,6 +198,48 @@
       </div>
     </section>
   </main>
+
+  <!-- Bottom Action & Status Bar -->
+  <footer id="bottomProgress" class="bottom-progress">
+    <div class="bp-info">
+      <div class="bp-left">
+        <span id="bpDot" class="bp-dot"></span>
+        <span id="bpLabel" class="bp-label">Sẵn sàng</span>
+        <span id="bpBytes" class="bp-bytes">0 B / 0 B</span>
+        <span id="bpPercent" class="bp-percent">0%</span>
+        <div class="bp-actions">
+          <button id="bpPauseBtn" class="btn btn-secondary btn-xs" title="Tạm dừng tất cả">⏸ Dừng</button>
+          <button id="bpResumeBtn" class="btn btn-secondary btn-xs" title="Tiếp tục tất cả">▶ Tiếp tục</button>
+          <button id="bpCancelBtn" class="btn btn-danger-ghost btn-xs" title="Hủy toàn bộ">✕ Hủy</button>
+        </div>
+      </div>
+
+      <div class="bp-center">
+        <div class="speed-pills speed-pills-compact">
+          <div class="pill upload-pill" title="Tốc độ Upload tổng">
+            <span class="arrow">↑</span>
+            <span id="totalUploadSpeed">0 MB/s</span>
+          </div>
+          <div class="pill download-pill" title="Tốc độ Download tổng">
+            <span class="arrow">↓</span>
+            <span id="totalDownloadSpeed">0 MB/s</span>
+          </div>
+          <div class="pill thread-pill" title="Điều chỉnh nhanh số luồng kết nối">
+            <span>Luồng:</span>
+            <input id="quickThreadInput" type="number" min="1" max="32" value="6" />
+            <span id="activeThreadBadge" class="muted">(0)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="bp-right">
+        <button id="toggleQueueBtn" class="btn btn-secondary btn-xs" title="Ẩn/Hiện hàng đợi truyền tải">📋 Hàng đợi</button>
+      </div>
+    </div>
+    <div class="bp-track">
+      <div id="bpFill" class="bp-fill" style="width: 0%"></div>
+    </div>
+  </footer>
 
   <!-- Settings Modal -->
   <div id="settingsModal" class="modal hidden">
@@ -325,44 +401,7 @@
     </div>
   </div>
 
-  <footer id="bottomProgress" class="bottom-progress">
-    <div class="bp-info">
-      <div class="bp-left">
-        <span id="bpDot" class="bp-dot"></span>
-        <span id="bpLabel" class="bp-label">Sẵn sàng</span>
-      </div>
-      <div class="bp-center">
-        <div class="speed-pills speed-pills-compact">
-          <div class="pill upload-pill" title="Tốc độ Upload tổng">
-            <span class="arrow">↑</span>
-            <span id="totalUploadSpeed">0 MB/s</span>
-          </div>
-          <div class="pill download-pill" title="Tốc độ Download tổng">
-            <span class="arrow">↓</span>
-            <span id="totalDownloadSpeed">0 MB/s</span>
-          </div>
-          <div class="pill thread-pill" title="Điều chỉnh nhanh số luồng kết nối">
-            <span>Luồng:</span>
-            <input id="quickThreadInput" type="number" min="1" max="32" value="6" />
-            <span id="activeThreadBadge" class="muted">(0 chạy)</span>
-          </div>
-        </div>
-      </div>
-      <div class="bp-right">
-        <span id="bpBytes" class="bp-bytes">0 B / 0 B</span>
-        <span id="bpPercent" class="bp-percent">0%</span>
-        <div class="bp-actions">
-          <button id="bpPauseBtn" class="btn btn-secondary btn-xs" title="Tạm dừng tất cả">⏸ Dừng</button>
-          <button id="bpResumeBtn" class="btn btn-secondary btn-xs" title="Tiếp tục tất cả">▶ Tiếp tục</button>
-          <button id="bpCancelBtn" class="btn btn-danger-ghost btn-xs" title="Hủy toàn bộ tiến trình đang chạy/chờ">✕ Hủy</button>
-        </div>
-      </div>
-    </div>
-    <div class="bp-track">
-      <div id="bpFill" class="bp-fill" style="width: 0%"></div>
-    </div>
-  </footer>
-
+  <!-- Context Menu -->
   <div id="contextMenu" class="context-menu hidden">
     <button id="ctxNewFolderBtn" class="ctx-item hidden">
       <span class="ctx-icon">

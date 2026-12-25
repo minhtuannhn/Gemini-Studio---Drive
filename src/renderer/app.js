@@ -21,6 +21,16 @@ const state = {
 };
 
 // Elements
+const navBackBtn = document.getElementById('navBackBtn');
+const navForwardBtn = document.getElementById('navForwardBtn');
+const navUpBtn = document.getElementById('navUpBtn');
+const sideMyDriveBtn = document.getElementById('sideMyDriveBtn');
+const storageBarFill = document.getElementById('storageBarFill');
+const storageLoggedOut = document.getElementById('storageLoggedOut');
+const heroIcon = document.getElementById('heroIcon');
+const heroTitle = document.getElementById('heroTitle');
+const heroMeta = document.getElementById('heroMeta');
+
 const authBtn = document.getElementById('authBtn');
 const themeSelect = document.getElementById('themeSelect');
 const toggleQueueBtn = document.getElementById('toggleQueueBtn');
@@ -393,25 +403,32 @@ function updateAuthUI(auth) {
   state.loggedIn = Boolean(auth.loggedIn);
   if (state.loggedIn) {
     authBtn.textContent = 'Đăng xuất';
-    authBtn.className = 'btn btn-secondary';
+    authBtn.className = 'btn btn-secondary btn-sm';
     userChip.classList.remove('hidden');
+    storageLoggedOut.classList.add('hidden');
     userEmail.textContent = auth.user?.email || 'Đã kết nối';
     if (auth.storageQuota?.limit) {
       const limit = Number(auth.storageQuota.limit);
       const usage = Number(auth.storageQuota.usage) || 0;
       const free = Math.max(0, limit - usage);
+      const pct = limit > 0 ? Math.min(100, (usage / limit) * 100) : 0;
+      storageBarFill.style.width = `${pct.toFixed(1)}%`;
       quotaText.textContent = `Trống: ${formatBytes(free)} (${formatBytes(usage)} / ${formatBytes(limit)})`;
     } else if (auth.storageQuota?.usage) {
+      storageBarFill.style.width = '10%';
       quotaText.textContent = `Đã dùng: ${formatBytes(auth.storageQuota.usage)} (Không giới hạn)`;
     }
   } else {
-    authBtn.textContent = 'Đăng nhập Google';
-    authBtn.className = 'btn btn-primary';
+    authBtn.textContent = 'Đăng nhập';
+    authBtn.className = 'btn btn-primary btn-sm';
     userChip.classList.add('hidden');
+    storageLoggedOut.classList.remove('hidden');
     fileListBody.innerHTML =
-      '<tr><td colspan="4" class="empty-state">Nhấn "Cài đặt" để nhập Google OAuth Client ID/Secret, sau đó nhấn "Đăng nhập Google".</td></tr>';
+      '<tr><td colspan="4" class="empty-state">Nhấn "Đăng nhập" để duyệt và truyền tải file Google Drive.</td></tr>';
     fileGrid.innerHTML =
-      '<div class="empty-state" style="grid-column: 1 / -1;">Nhấn "Cài đặt" để nhập Google OAuth Client ID/Secret, sau đó nhấn "Đăng nhập Google".</div>';
+      '<div class="empty-state" style="grid-column: 1 / -1;">Nhấn "Đăng nhập" để duyệt và truyền tải file Google Drive.</div>';
+    fileCompact.innerHTML =
+      '<div class="empty-state" style="grid-column: 1 / -1;">Nhấn "Đăng nhập" để duyệt và truyền tải file Google Drive.</div>';
   }
 }
 
@@ -468,11 +485,70 @@ async function loadDriveFiles() {
   }
 }
 
+const navHistory = [[{ id: 'root', name: 'My Drive' }]];
+let navHistoryIdx = 0;
+
+function pushNavHistory() {
+  const snap = state.breadcrumbs.map((b) => ({ ...b }));
+  const cur = navHistory[navHistoryIdx];
+  if (cur && cur.length === snap.length && cur[cur.length - 1].id === snap[snap.length - 1].id) {
+    return;
+  }
+  navHistory.splice(navHistoryIdx + 1);
+  navHistory.push(snap);
+  navHistoryIdx = navHistory.length - 1;
+}
+
+function updateNavButtons() {
+  navBackBtn.disabled = navHistoryIdx <= 0;
+  navForwardBtn.disabled = navHistoryIdx >= navHistory.length - 1;
+  navUpBtn.disabled = state.breadcrumbs.length <= 1;
+}
+
+function updateHeroAndCategoryCounts() {
+  const folder = currentFolder();
+  const isTrash = folder.id === 'trash';
+  heroIcon.textContent = isTrash ? '🗑️' : (folder.id === 'root' ? '☁️' : '📁');
+  heroTitle.textContent = state.searchQuery ? `Tìm kiếm: "${state.searchQuery}"` : folder.name;
+
+  let folderCount = 0;
+  let imageCount = 0;
+  let videoCount = 0;
+  let docCount = 0;
+  let archCount = 0;
+  let totalBytes = 0;
+
+  for (const f of state.files) {
+    const cat = getFileCategory(f);
+    if (cat === 'folder') folderCount++;
+    else {
+      totalBytes += Number(f.size) || 0;
+      if (cat === 'image') imageCount++;
+      else if (cat === 'video') videoCount++;
+      else if (cat === 'document') docCount++;
+      else if (cat === 'archive') archCount++;
+    }
+  }
+  const fileCount = state.files.length - folderCount;
+  heroMeta.textContent = `${folderCount} thư mục • ${fileCount} tệp • ${formatBytes(totalBytes)}`;
+
+  document.getElementById('catCountAll').textContent = String(state.files.length);
+  document.getElementById('catCountFolder').textContent = String(folderCount);
+  document.getElementById('catCountImage').textContent = String(imageCount);
+  document.getElementById('catCountVideo').textContent = String(videoCount);
+  document.getElementById('catCountDoc').textContent = String(docCount);
+  document.getElementById('catCountArch').textContent = String(archCount);
+}
+
 function renderBreadcrumbs() {
+  pushNavHistory();
+  updateNavButtons();
   const isTrash = currentFolderId() === 'trash';
   openTrashBtn.classList.toggle('active', isTrash);
-  newFolderBtn.classList.toggle('hidden', isTrash);
+  sideMyDriveBtn.classList.toggle('active', !isTrash && state.filterType === 'all');
+  if (newFolderBtn) newFolderBtn.classList.toggle('hidden', isTrash);
   emptyTrashBtn.classList.toggle('hidden', !isTrash);
+  updateHeroAndCategoryCounts();
   breadcrumbsEl.innerHTML = '';
   state.breadcrumbs.forEach((b, idx) => {
     const span = document.createElement('span');
@@ -848,6 +924,7 @@ function renderFileList() {
 }
 
 function updateDownloadBtn() {
+  if (!downloadSelectedBtn) return;
   downloadSelectedBtn.disabled = state.selectedIds.size === 0;
   downloadSelectedBtn.textContent = state.selectedIds.size
     ? `↓ Tải (${state.selectedIds.size})`
@@ -874,7 +951,7 @@ async function startDownload(items) {
   }
 }
 
-downloadSelectedBtn.addEventListener('click', () => {
+downloadSelectedBtn?.addEventListener('click', () => {
   const items = state.files.filter((f) => state.selectedIds.has(f.id));
   if (items.length) startDownload(items);
 });
@@ -911,9 +988,107 @@ viewGridBtn.addEventListener('click', () => {
   renderFileList();
 });
 
-filterTypeSelect.addEventListener('change', () => {
-  state.filterType = filterTypeSelect.value;
+function setCategoryFilter(cat) {
+  state.filterType = cat || 'all';
+  document.querySelectorAll('#categoryPills .cat-pill').forEach((p) => {
+    p.classList.toggle('active', p.getAttribute('data-cat') === state.filterType);
+  });
+  document.querySelectorAll('.sidebar-item[data-filter]').forEach((s) => {
+    s.classList.toggle('active', s.getAttribute('data-filter') === state.filterType);
+  });
+  sideMyDriveBtn.classList.toggle('active', currentFolderId() !== 'trash' && state.filterType === 'all');
   renderFileList();
+}
+
+document.querySelectorAll('#categoryPills .cat-pill').forEach((btn) => {
+  btn.addEventListener('click', () => setCategoryFilter(btn.getAttribute('data-cat')));
+});
+
+document.querySelectorAll('.sidebar-item[data-filter]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const f = btn.getAttribute('data-filter');
+    setCategoryFilter(state.filterType === f ? 'all' : f);
+  });
+});
+
+sideMyDriveBtn.addEventListener('click', () => {
+  if (!state.loggedIn) return showToast('Vui lòng đăng nhập trước.', 'error');
+  state.breadcrumbs = [{ id: 'root', name: 'My Drive' }];
+  state.searchQuery = '';
+  searchInput.value = '';
+  state.filterType = 'all';
+  setCategoryFilter('all');
+  loadDriveFiles();
+});
+
+const SORT_LABELS = {
+  name: 'Tên',
+  date: 'Thời gian',
+  size: 'Kích thước',
+  type: 'Định dạng'
+};
+
+function updateSortPillsUI() {
+  const [field, dir] = state.sortBy.split('_');
+  document.querySelectorAll('#sortPills .sort-pill').forEach((b) => {
+    const f = b.getAttribute('data-field');
+    const isActive = f === field;
+    b.classList.toggle('active', isActive);
+    if (isActive && f !== 'type') {
+      b.textContent = `${SORT_LABELS[f]} ${dir === 'asc' ? '↑' : '↓'}`;
+    } else {
+      b.textContent = SORT_LABELS[f] || f;
+    }
+  });
+}
+
+document.querySelectorAll('#sortPills .sort-pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const field = btn.getAttribute('data-field');
+    const [curField, curDir] = state.sortBy.split('_');
+    if (field === 'type') {
+      state.sortBy = 'type_asc';
+    } else if (curField === field) {
+      state.sortBy = `${field}_${curDir === 'asc' ? 'desc' : 'asc'}`;
+    } else {
+      state.sortBy = field === 'name' ? 'name_asc' : `${field}_desc`;
+    }
+    updateSortPillsUI();
+    renderFileList();
+  });
+});
+
+navBackBtn.addEventListener('click', () => {
+  if (navHistoryIdx > 0) {
+    navHistoryIdx--;
+    state.breadcrumbs = navHistory[navHistoryIdx].map((b) => ({ ...b }));
+    state.searchQuery = '';
+    searchInput.value = '';
+    loadDriveFiles();
+  }
+});
+
+navForwardBtn.addEventListener('click', () => {
+  if (navHistoryIdx < navHistory.length - 1) {
+    navHistoryIdx++;
+    state.breadcrumbs = navHistory[navHistoryIdx].map((b) => ({ ...b }));
+    state.searchQuery = '';
+    searchInput.value = '';
+    loadDriveFiles();
+  }
+});
+
+navUpBtn.addEventListener('click', () => {
+  if (state.breadcrumbs.length > 1) {
+    state.breadcrumbs.pop();
+    state.searchQuery = '';
+    searchInput.value = '';
+    loadDriveFiles();
+  }
+});
+
+filterTypeSelect.addEventListener('change', () => {
+  setCategoryFilter(filterTypeSelect.value);
 });
 
 sortSelect.addEventListener('change', () => {
@@ -1467,7 +1642,7 @@ searchInput.addEventListener('input', () => {
 });
 
 // --- New Folder ---
-newFolderBtn.addEventListener('click', () => {
+newFolderBtn?.addEventListener('click', () => {
   if (!state.loggedIn) return showToast('Vui lòng đăng nhập trước.', 'error');
   newFolderNameInput.value = '';
   newFolderModal.classList.remove('hidden');
