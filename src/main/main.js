@@ -271,6 +271,54 @@ ipcMain.handle('dialog:chooseUploadFolders', async () => {
 ipcMain.handle('shell:openExternal', (_event, url) => shell.openExternal(url));
 ipcMain.handle('shell:openPath', (_event, targetPath) => shell.openPath(targetPath));
 
+// --- Local computer (drives & shell folders) ---
+ipcMain.handle('local:listDrives', async () => {
+  const fs = require('fs');
+  const fsp = fs.promises;
+  const out = [];
+  try {
+    if (process.platform === 'win32') {
+      for (let code = 67; code <= 90; code++) {
+        const letter = String.fromCharCode(code);
+        const root = letter + ':\\';
+        if (!fs.existsSync(root)) continue;
+        const entry = { name: letter + ':', path: root, total: 0, free: 0 };
+        try {
+          const st = await fsp.statfs(root);
+          entry.total = Number(st.bsize) * Number(st.blocks);
+          entry.free = Number(st.bsize) * Number(st.bavail);
+        } catch (_) {}
+        out.push(entry);
+      }
+    } else if (process.platform === 'darwin') {
+      out.push({ name: 'Macintosh HD', path: '/', total: 0, free: 0 });
+      let vols = [];
+      try { vols = await fsp.readdir('/Volumes'); } catch (_) {}
+      for (const v of vols) out.push({ name: v, path: '/Volumes/' + v, total: 0, free: 0 });
+    } else {
+      out.push({ name: '/', path: '/', total: 0, free: 0 });
+    }
+  } catch (_) {}
+  return out;
+});
+
+ipcMain.handle('local:listUserFolders', async () => {
+  const entries = [
+    { name: 'Desktop', key: 'desktop', path: '' },
+    { name: 'Documents', key: 'documents', path: '' },
+    { name: 'Downloads', key: 'downloads', path: '' },
+    { name: 'Pictures', key: 'pictures', path: '' }
+  ];
+  const out = [];
+  for (const item of entries) {
+    try {
+      const p = app.getPath(item.key);
+      if (p) out.push({ name: item.name, path: p });
+    } catch (_) {}
+  }
+  return out;
+});
+
 // --- Auth IPC ---
 ipcMain.handle('auth:status', async () => {
   if (!isLoggedIn()) return { loggedIn: false };

@@ -228,6 +228,71 @@ async function init() {
   applyQueueVisibilityUI();
   applyThemeUI();
   renderFavorites();
+  renderLocalPc();
+}
+
+// --- Local computer (drives & shell folders) ---
+const LOCAL_FOLDER_ICONS = {
+  Desktop: '🖥️',
+  Documents: '📄',
+  Downloads: '⬇️',
+  Pictures: '🖼️'
+};
+
+function formatBytesGB(bytes) {
+  if (!bytes || bytes <= 0) return '';
+  return (bytes / (1024 ** 3)).toFixed(1) + ' GB';
+}
+
+function makeLocalPcRow(icon, label, metaText, path) {
+  const btn = document.createElement('button');
+  btn.className = 'sidebar-item';
+  btn.title = path;
+  const ic = document.createElement('span');
+  ic.className = 'si-icon';
+  ic.textContent = icon;
+  const nm = document.createElement('span');
+  nm.textContent = label;
+  btn.appendChild(ic);
+  btn.appendChild(nm);
+  if (metaText) {
+    const mt = document.createElement('span');
+    mt.className = 'si-meta';
+    mt.textContent = metaText;
+    btn.appendChild(mt);
+  }
+  btn.addEventListener('click', () => {
+    window.api.openPath(path).then((err) => {
+      if (err) showToast('Không mở được: ' + err, 'error');
+    });
+  });
+  return btn;
+}
+
+async function renderLocalPc() {
+  const list = document.getElementById('localPcList');
+  if (!list || !window.api.listLocalDrives) return;
+  list.textContent = '';
+  try {
+    const [drives, folders] = await Promise.all([
+      window.api.listLocalDrives(),
+      window.api.listUserFolders()
+    ]);
+    for (const d of drives) {
+      const meta = d.total ? formatBytesGB(d.free) + '/' + formatBytesGB(d.total) : '';
+      list.appendChild(makeLocalPcRow('💽', d.name, meta, d.path));
+    }
+    for (const f of folders) {
+      list.appendChild(makeLocalPcRow(LOCAL_FOLDER_ICONS[f.name] || '📁', f.name, '', f.path));
+    }
+    if (!list.children.length) {
+      const empty = document.createElement('div');
+      empty.className = 'muted small';
+      empty.style.padding = '4px 8px';
+      empty.textContent = 'Không có mục nào';
+      list.appendChild(empty);
+    }
+  } catch (_) {}
 }
 
 function applyThumbZoom() {

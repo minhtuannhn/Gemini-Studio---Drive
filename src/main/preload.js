@@ -13,6 +13,10 @@ contextBridge.exposeInMainWorld('api', {
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
 
+  // Local computer
+  listLocalDrives: () => ipcRenderer.invoke('local:listDrives'),
+  listUserFolders: () => ipcRenderer.invoke('local:listUserFolders'),
+
   // Auth
   getAuthStatus: () => ipcRenderer.invoke('auth:status'),
   login: () => ipcRenderer.invoke('auth:login'),
