@@ -9,6 +9,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build-mac:
     name: Build macOS (.dmg & .zip)
@@ -64,3 +67,23 @@ jobs:
           name: Gemini-Studio-Drive-Windows
           path: |
             dist/*.exe
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-mac, build-win]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Gemini Studio - Drive ${{ github.ref_name }} (OK v1)"
+          generate_release_notes: true
+          files: |
+            artifacts/Gemini-Studio-Drive-macOS/*
+            artifacts/Gemini-Studio-Drive-Windows/*
