@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:;" />
+  <title>Gemini Studio - Drive</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="dropOverlay" class="drop-overlay hidden">
+    <div class="drop-overlay-box">
+      <div class="drop-icon">📂</div>
+      <h2>Thả File hoặc Thư mục vào đây để Upload</h2>
+      <p>Hỗ trợ kéo thả nhiều thư mục lồng nhau — Tự động giữ nguyên cấu trúc</p>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">⚡</div>
+      <div>
+        <div class="brand-title">Gemini Studio - Drive</div>
+        <div class="brand-sub">Unlimited Speed • Multi-Thread</div>
+      </div>
+    </div>
+
+    <div class="speed-pills">
+      <div class="pill upload-pill" title="Tốc độ Upload tổng">
+        <span class="arrow">↑</span>
+        <span id="totalUploadSpeed">0 MB/s</span>
+      </div>
+      <div class="pill download-pill" title="Tốc độ Download tổng">
+        <span class="arrow">↓</span>
+        <span id="totalDownloadSpeed">0 MB/s</span>
+      </div>
+      <div class="pill thread-pill" title="Điều chỉnh nhanh số luồng kết nối">
+        <span>Luồng:</span>
+        <input id="quickThreadInput" type="number" min="1" max="32" value="6" />
+        <span id="activeThreadBadge" class="muted">(0 chạy)</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div id="userChip" class="user-chip hidden">
+        <span id="userEmail" class="user-email"></span>
+        <span id="quotaText" class="quota-text"></span>
+      </div>
+      <button id="authBtn" class="btn btn-primary">Đăng nhập Google</button>
+      <div class="tool-divider"></div>
+      <button id="toggleThemeBtn" class="btn btn-ghost" title="Chuyển giao diện Sáng / Tối">☀️ Sáng</button>
+      <button id="toggleQueueBtn" class="btn btn-secondary" title="Ẩn/Hiện hàng đợi truyền tải">📋 Ẩn hàng đợi</button>
+      <button id="settingsBtn" class="btn btn-ghost" title="Cài đặt">⚙ Cài đặt</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left: Drive Explorer & Dropzone -->
+    <section class="panel explorer-panel">
+      <div id="dropZone" class="dropzone">
+        <div class="dropzone-left">
+          <span class="dz-icon">☁️</span>
+          <div>
+            <strong>Kéo & thả File hoặc Thư mục vào đây để Upload</strong>
+            <div class="muted small">Upload vào thư mục Drive đang mở • Không giới hạn tốc độ</div>
+          </div>
+        </div>
+        <div class="dropzone-actions">
+          <button id="pickFilesBtn" class="btn btn-secondary">Chọn File</button>
+          <button id="pickFoldersBtn" class="btn btn-secondary">Chọn Thư mục</button>
+        </div>
+      </div>
+
+      <div class="explorer-toolbar">
+        <div id="breadcrumbs" class="breadcrumbs"></div>
+        <div class="explorer-tools">
+          <div class="tool-group">
+            <input id="searchInput" type="search" placeholder="🔍 Tìm file trên Drive..." class="search-input" />
+            <select id="filterTypeSelect" class="select-input select-sm" title="Lọc theo định dạng">
+              <option value="all">Tất cả loại</option>
+              <option value="folder">📁 Thư mục</option>
+              <option value="image">🖼️ Hình ảnh</option>
+              <option value="video">🎬 Video</option>
+              <option value="audio">🎵 Âm thanh</option>
+              <option value="document">📄 Tài liệu / PDF</option>
+              <option value="archive">📦 File nén</option>
+              <option value="other">📎 Khác</option>
+            </select>
+            <select id="sortSelect" class="select-input select-sm" title="Sắp xếp">
+              <option value="name_asc">Tên (A → Z)</option>
+              <option value="name_desc">Tên (Z → A)</option>
+              <option value="date_desc">Mới nhất</option>
+              <option value="date_asc">Cũ nhất</option>
+              <option value="size_desc">Lớn nhất</option>
+              <option value="size_asc">Nhỏ nhất</option>
+              <option value="type_asc">Theo định dạng</option>
+            </select>
+          </div>
+
+          <div class="tool-group">
+            <div class="view-toggle" role="group" aria-label="Chế độ hiển thị">
+              <button id="viewListBtn" class="btn-toggle active" title="Chế độ danh sách">☰</button>
+              <button id="viewGridBtn" class="btn-toggle" title="Chế độ lưới (Grid)">⊞</button>
+            </div>
+            <div class="tool-divider"></div>
+            <button id="newFolderBtn" class="btn btn-secondary btn-sm">+ Thư mục</button>
+            <button id="refreshBtn" class="btn btn-secondary btn-sm" title="Làm mới">↻</button>
+            <button id="downloadSelectedBtn" class="btn btn-primary btn-sm" disabled>↓ Tải đã chọn</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table id="fileTable" class="file-table">
+          <thead>
+            <tr>
+              <th class="col-check"><input type="checkbox" id="selectAllCheck" /></th>
+              <th>Tên</th>
+              <th class="col-size">Kích thước</th>
+              <th class="col-date">Cập nhật</th>
+              <th class="col-act">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="fileListBody">
+            <tr>
+              <td colspan="5" class="empty-state">
+                Vui lòng cấu hình OAuth & đăng nhập Google Drive để duyệt file.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div id="fileGrid" class="file-grid hidden"></div>
+      </div>
+    </section>
+
+    <!-- Right: Transfer Queue -->
+    <section class="panel queue-panel">
+      <div class="queue-header">
+        <div>
+          <h3>Hàng đợi truyền tải</h3>
+          <div id="queueSummary" class="muted small">0 đang chạy • 0 chờ • 0 xong</div>
+        </div>
+        <div class="queue-controls">
+          <button id="openDownloadDirBtn" class="btn btn-secondary btn-sm" title="Mở thư mục tải về">📂 Mở thư mục</button>
+          <button id="pauseAllBtn" class="btn btn-ghost btn-sm">Tạm dừng</button>
+          <button id="resumeAllBtn" class="btn btn-ghost btn-sm">Tiếp tục</button>
+          <button id="clearDoneBtn" class="btn btn-ghost btn-sm">Xóa đã xong</button>
+        </div>
+      </div>
+
+      <div id="transferList" class="transfer-list">
+        <div class="empty-state">Chưa có tác vụ upload hoặc download nào.</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Cài đặt kết nối & Google OAuth</h2>
+        <button id="closeSettingsBtn" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-group">
+          <h4>Tối ưu tốc độ & Số luồng</h4>
+          <div class="form-row">
+            <label>
+              <span>Số luồng truyền tải đồng thời (1 – 32)</span>
+              <span class="hint">Số file upload/download song song cùng lúc</span>
+            </label>
+            <div class="range-wrap">
+              <input id="setConcurrency" type="range" min="1" max="32" value="6" />
+              <span id="setConcurrencyVal" class="range-val">6</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label>
+              <span>Số kết nối chia nhỏ mỗi file tải về (1 – 16)</span>
+              <span class="hint">Dùng HTTP Range tải song song nhiều đoạn cho file &ge; 10MB</span>
+            </label>
+            <div class="range-wrap">
+              <input id="setSegments" type="range" min="1" max="16" value="4" />
+              <span id="setSegmentsVal" class="range-val">4</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label>
+              <span>Kích thước mỗi Chunk Upload</span>
+              <span class="hint">Chunk lớn hơn giúp tối đa băng thông mạng tốc độ cao</span>
+            </label>
+            <select id="setChunkSize" class="select-input">
+              <option value="8">8 MB</option>
+              <option value="16" selected>16 MB (Khuyên dùng)</option>
+              <option value="32">32 MB</option>
+              <option value="64">64 MB</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <h4>Thư mục lưu file tải về</h4>
+          <div class="dir-row">
+            <input id="setDownloadDir" type="text" readonly class="text-input" />
+            <button id="chooseDownloadDirBtn" class="btn btn-secondary">Chọn...</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <h4>Google Cloud OAuth 2.0 (Desktop App)</h4>
+          <p class="hint" style="margin-top:0">
+            Ứng dụng kết nối trực tiếp tới Google Drive qua tài khoản Google Cloud của bạn để không bị giới hạn băng thông chung.<br />
+            <a href="#" id="openCloudConsoleLink">Tạo / Xem Client ID ↗</a>
+            &nbsp;•&nbsp;
+            <a href="#" class="ext-link" data-url="https://console.cloud.google.com/auth/audience">Quản lý tài khoản Test (Test users) ↗</a>
+          </p>
+          <div class="form-stack">
+            <label>Client ID</label>
+            <input id="setClientId" type="text" class="text-input" placeholder="xxxxx.apps.googleusercontent.com" />
+          </div>
+          <div class="form-stack">
+            <label>Client Secret</label>
+            <input id="setClientSecret" type="password" class="text-input" placeholder="GOCSPX-..." />
+          </div>
+          <details class="oauth-guide">
+            <summary>Hướng dẫn lấy Client ID & Secret (Giao diện Google Auth Platform mới)</summary>
+            <ol>
+              <li>
+                <a href="#" class="ext-link" data-url="https://console.cloud.google.com/projectcreate">Tạo Project mới ↗</a>
+                (hoặc chọn Project có sẵn ở thanh trên cùng).
+              </li>
+              <li>
+                Vào <a href="#" class="ext-link" data-url="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Drive API ↗</a>
+                → bấm <strong>Enable</strong>.
+              </li>
+              <li>
+                Vào <a href="#" class="ext-link" data-url="https://console.cloud.google.com/auth/overview">Google Auth Platform → Overview ↗</a>
+                → bấm <strong>Get Started</strong>, nhập App name, User support email, chọn Audience là <strong>External</strong> rồi bấm <strong>Create</strong>.
+              </li>
+              <li>
+                Vào <a href="#" class="ext-link" data-url="https://console.cloud.google.com/auth/audience">Audience → Test users ↗</a>
+                → bấm <strong>+ Add users</strong> và thêm <strong>Gmail của bạn</strong> (tránh lỗi <code>403: access_denied</code>).
+              </li>
+              <li>
+                Vào <a href="#" class="ext-link" data-url="https://console.cloud.google.com/auth/clients">Clients → + Create Client ↗</a>
+                → chọn loại <strong>Desktop app</strong> → bấm <strong>Create</strong>.
+              </li>
+              <li>
+                Copy <strong>Client ID</strong> và <strong>Client secret</strong> (<code>GOCSPX-...</code>) dán vào 2 ô trên rồi bấm <strong>Lưu cài đặt</strong>.
+              </li>
+            </ol>
+          </details>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="saveSettingsBtn" class="btn btn-primary">Lưu cài đặt</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- New Folder Modal -->
+  <div id="newFolderModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>Tạo thư mục mới</h2>
+        <button id="closeNewFolderBtn" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="newFolderNameInput" type="text" class="text-input" placeholder="Nhập tên thư mục..." />
+      </div>
+      <div class="modal-footer">
+        <button id="confirmNewFolderBtn" class="btn btn-primary">Tạo thư mục</button>
+      </div>
+    </div>
+  </div>
+
+  <footer id="bottomProgress" class="bottom-progress">
+    <div class="bp-info">
+      <div class="bp-left">
+        <span id="bpDot" class="bp-dot"></span>
+        <span id="bpLabel" class="bp-label">Sẵn sàng</span>
+      </div>
+      <div class="bp-right">
+        <span id="bpBytes" class="bp-bytes">0 B / 0 B</span>
+        <span id="bpPercent" class="bp-percent">0%</span>
+      </div>
+    </div>
+    <div class="bp-track">
+      <div id="bpFill" class="bp-fill" style="width: 0%"></div>
+    </div>
+  </footer>
+
+  <div id="contextMenu" class="context-menu hidden">
+    <button id="ctxDownloadBtn" class="ctx-item ctx-primary">
+      <span class="ctx-icon">⬇</span>
+      <span id="ctxDownloadText">Tải xuống</span>
+    </button>
+    <button id="ctxOpenFolderBtn" class="ctx-item hidden">
+      <span class="ctx-icon">📁</span>
+      <span>Mở thư mục</span>
+    </button>
+    <div class="ctx-sep"></div>
+    <button id="ctxToggleSelectBtn" class="ctx-item">
+      <span class="ctx-icon">☑</span>
+      <span id="ctxToggleSelectText">Chọn mục này</span>
+    </button>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

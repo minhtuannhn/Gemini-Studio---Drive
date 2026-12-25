@@ -1,0 +1,75 @@
+{
+  "name": "gdrive-turbo",
+  "version": "1.0.0",
+  "author": "Gemini Studio",
+  "description": "Cross-platform high-speed Google Drive uploader and downloader with folder drag-and-drop and configurable connection threads",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win",
+    "build:mac": "electron-builder --mac",
+    "build:all": "electron-builder -mw"
+  },
+  "keywords": [
+    "google-drive",
+    "uploader",
+    "downloader",
+    "electron",
+    "multi-thread"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.7.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.geministudiodrive.app",
+    "productName": "Gemini Studio - Drive",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    }
+  },
+  "allowScripts": {
+    "electron@35.7.5": true
+  }
+}
