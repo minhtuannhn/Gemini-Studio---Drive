@@ -875,6 +875,47 @@ async function fetchThumbnailDataUrl(fileId, thumbnailLink, size = 0) {
   return dataUrl;
 }
 
+async function getFileMeta(fileId) {
+  return apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,parents`
+  );
+}
+
+async function copyDriveFile(fileId, targetParentId = 'root', newName) {
+  const body = { parents: [targetParentId] };
+  if (newName) body.name = newName;
+  return apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/copy?supportsAllDrives=true&fields=id,name,mimeType,size`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }
+  );
+}
+
+async function copyDriveFolderRecursive(folderId, targetParentId = 'root', folderName) {
+  const meta = folderName ? { name: folderName } : await getFileMeta(folderId);
+  const createdFolder = await createFolder(meta.name, targetParentId);
+  let pageToken = '';
+  let copiedCount = 0;
+
+  do {
+    const res = await listFiles({ folderId, pageToken });
+    for (const item of res.files || []) {
+      if (item.mimeType === FOLDER_MIME) {
+        copiedCount += await copyDriveFolderRecursive(item.id, createdFolder.id, item.name);
+      } else {
+        await copyDriveFile(item.id, createdFolder.id, item.name);
+        copiedCount++;
+      }
+    }
+    pageToken = res.nextPageToken || '';
+  } while (pageToken);
+
+  return copiedCount;
+}
+
 module.exports = {
   FOLDER_MIME,
   getAbout,
@@ -886,6 +927,9 @@ module.exports = {
   deletePermanentFile,
   emptyTrash,
   moveFile,
+  getFileMeta,
+  copyDriveFile,
+  copyDriveFolderRecursive,
   ensureFolderPath,
   listFolderRecursive,
   uploadFileResumable,

@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
 const { loadSettings, saveSettings } = require('./settings');
 const { loginWithGoogle, getUserInfo, logout, isLoggedIn, getValidAccessToken } = require('./oauth');
-const { getAbout, listFiles, createFolder, renameFile, trashFile, restoreFile, deletePermanentFile, emptyTrash, moveFile, fetchThumbnailDataUrl } = require('./drive-api');
+const { getAbout, listFiles, createFolder, renameFile, trashFile, restoreFile, deletePermanentFile, emptyTrash, moveFile, getFileMeta, copyDriveFile, copyDriveFolderRecursive, fetchThumbnailDataUrl } = require('./drive-api');
 const { TransferManager } = require('./transfer-manager');
 
 const thumbnailCache = new Map();
@@ -342,6 +342,91 @@ ipcMain.handle('drive:getThumbnail', async (_event, { fileId, thumbnailLink, siz
     thumbnailCache.set(cacheKey, dataUrl);
   }
   return dataUrl;
+});
+
+function parseLinkEntry(raw) {
+  const line = (raw || '').trim();
+  if (!line) return null;
+  const patterns = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/,
+    /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]+)/,
+    /docs\.google\.com\/(?:document|spreadsheets|presentation|drawings)\/d\/([a-zA-Z0-9_-]+)/,
+    /[?&]id=([a-zA-Z0-9_-]+)/
+  ];
+  for (const re of patterns) {
+    const m = line.match(re);
+    if (m && m[1]) {
+      return { kind: 'drive', id: m[1], raw: line };
+    }
+  }
+  if (/^https?:\/\//i.test(line)) {
+    let name = 'downloaded_file';
+    try {
+      const u = new URL(line);
+      const base = path.basename(u.pathname);
+      if (base && base !== '/') name = decodeURIComponent(base);
+    } catch {}
+    return { kind: 'url', url: line, name };
+  }
+  return null;
+}
+
+ipcMain.handle('link:downloadToPc', async (_event, { links, targetLocalDir }) => {
+  if (!transferManager) return { count: 0, errors: [] };
+  const settings = loadSettings();
+  const destDir = targetLocalDir || settings.downloadDir;
+  let count = 0;
+  const errors = [];
+
+  for (const raw of links || []) {
+    const parsed = parseLinkEntry(raw);
+    if (!parsed) {
+      if (raw && raw.trim()) errors.push(`Link không hợp lệ: ${raw.trim()}`);
+      continue;
+    }
+    try {
+      if (parsed.kind === 'drive') {
+        const meta = await getFileMeta(parsed.id);
+        count += await transferManager.enqueueDriveItems([meta], destDir);
+      } else {
+        count += transferManager.enqueueDirectUrlDownload(parsed.url, parsed.name, destDir);
+      }
+    } catch (err) {
+      errors.push(`${raw}: ${err.message}`);
+    }
+  }
+  return { count, errors };
+});
+
+ipcMain.handle('link:saveToDrive', async (_event, { links, targetFolderId }) => {
+  const destFolderId = targetFolderId && targetFolderId !== 'trash' ? targetFolderId : 'root';
+  let copiedCount = 0;
+  let queuedCount = 0;
+  const errors = [];
+
+  for (const raw of links || []) {
+    const parsed = parseLinkEntry(raw);
+    if (!parsed) {
+      if (raw && raw.trim()) errors.push(`Link không hợp lệ: ${raw.trim()}`);
+      continue;
+    }
+    try {
+      if (parsed.kind === 'drive') {
+        const meta = await getFileMeta(parsed.id);
+        if (meta.mimeType === 'application/vnd.google-apps.folder') {
+          copiedCount += await copyDriveFolderRecursive(meta.id, destFolderId, meta.name);
+        } else {
+          await copyDriveFile(meta.id, destFolderId, meta.name);
+          copiedCount++;
+        }
+      } else if (transferManager) {
+        queuedCount += transferManager.enqueueUrlToDrive(parsed.url, parsed.name, destFolderId);
+      }
+    } catch (err) {
+      errors.push(`${raw}: ${err.message}`);
+    }
+  }
+  return { copiedCount, queuedCount, errors };
 });
 
 // --- Transfer Manager IPC ---

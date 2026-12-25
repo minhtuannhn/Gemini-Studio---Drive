@@ -81,6 +81,10 @@
           <span class="si-icon">🗑️</span>
           <span>Thùng rác</span>
         </button>
+        <button id="sideLinkDownloadBtn" class="sidebar-item">
+          <span class="si-icon">🔗</span>
+          <span>Download From Link</span>
+        </button>
       </div>
 
       <div class="sidebar-section sidebar-storage">
@@ -160,6 +164,49 @@
         </table>
         <div id="fileGrid" class="file-grid hidden"></div>
         <div id="fileCompact" class="file-compact hidden"></div>
+      </div>
+
+      <!-- Download From Link View -->
+      <div id="linkDownloadView" class="link-download-view hidden">
+        <div class="ld-card">
+          <div class="ld-header">
+            <div class="ld-icon">🔗</div>
+            <div>
+              <h2>Download From Link</h2>
+              <p class="muted small">Hỗ trợ link File / Thư mục Google Drive hoặc link tải trực tiếp (HTTP/HTTPS)</p>
+            </div>
+          </div>
+
+          <div class="ld-body">
+            <label class="ld-label" for="linkInputArea">Dán liên kết (mỗi dòng 1 link):</label>
+            <textarea id="linkInputArea" class="ld-textarea" rows="7" placeholder="https://drive.google.com/file/d/...&#10;https://drive.google.com/drive/folders/...&#10;https://example.com/archive.zip"></textarea>
+
+            <div class="ld-destinations">
+              <div class="ld-dest-item">
+                <span class="muted small">Lưu về PC:</span>
+                <div class="ld-dest-row">
+                  <strong id="ldPcDest" class="ld-dest-val"></strong>
+                  <button id="ldChoosePcDirBtn" class="btn btn-secondary btn-xs">Chọn...</button>
+                </div>
+              </div>
+              <div class="ld-dest-item">
+                <span class="muted small">Lưu vào Drive:</span>
+                <div class="ld-dest-row">
+                  <strong id="ldDriveDest" class="ld-dest-val">My Drive</strong>
+                  <button id="ldChooseDriveDirBtn" class="btn btn-secondary btn-xs">Chọn...</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ld-actions">
+              <button id="ldDownloadPcBtn" class="btn btn-primary">⬇ Tải về PC</button>
+              <button id="ldSaveDriveBtn" class="btn btn-secondary">☁️ Lưu vào Drive</button>
+              <button id="ldClearBtn" class="btn btn-ghost">Xóa ô nhập</button>
+            </div>
+
+            <div id="ldStatusBox" class="ld-status hidden"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -471,6 +518,25 @@
       </span>
       <span id="ctxPermanentDeleteText">Xóa vĩnh viễn</span>
     </button>
+  </div>
+
+  <!-- Drive Folder Picker Modal -->
+  <div id="drivePickerModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Chọn thư mục trên Google Drive</h2>
+        <button id="closeDrivePickerBtn" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="modal-body" style="gap: 10px;">
+        <div id="dpBreadcrumbs" class="dp-breadcrumbs"></div>
+        <div id="dpFolderList" class="dp-folder-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelDrivePickerBtn" class="btn btn-secondary">Hủy</button>
+        <button id="confirmDrivePickerBtn" class="btn btn-primary">Chọn thư mục này</button>
+      </div>
+    </div>
   </div>
 
   <!-- Media Preview Modal (Image & Video) -->

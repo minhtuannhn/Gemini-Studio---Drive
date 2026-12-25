@@ -1,5 +1,8 @@
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const http = require('http');
+const https = require('https');
 const crypto = require('crypto');
 const EventEmitter = require('events');
 const {
@@ -30,6 +33,79 @@ async function walkLocalDir(dirPath, baseFolderName) {
     }
   }
   return results;
+}
+
+function downloadHttpUrl({ url, destPath, onProgress, signal, redirects = 0 }) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('ABORTED'));
+    if (redirects > 5) return reject(new Error('Too many redirects'));
+
+    let u;
+    try {
+      u = new URL(url);
+    } catch {
+      return reject(new Error('URL không hợp lệ'));
+    }
+
+    const client = u.protocol === 'https:' ? https : http;
+    const req = client.request(
+      {
+        hostname: u.hostname,
+        port: u.port || undefined,
+        path: u.pathname + u.search,
+        method: 'GET',
+        headers: { 'User-Agent': 'Gemini-Studio-Drive/1.0' }
+      },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, url).toString();
+          return resolve(downloadHttpUrl({ url: nextUrl, destPath, onProgress, signal, redirects: redirects + 1 }));
+        }
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          return reject(new Error(`HTTP ${res.statusCode}`));
+        }
+
+        fs.mkdirSync(path.dirname(destPath), { recursive: true });
+        const total = Number(res.headers['content-length']) || 0;
+        const out = fs.createWriteStream(destPath, { highWaterMark: 512 * 1024 });
+        let downloaded = 0;
+
+        const onAbort = () => {
+          res.destroy();
+          out.destroy();
+          reject(new Error('ABORTED'));
+        };
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+        res.on('data', (chunk) => {
+          downloaded += chunk.length;
+          if (onProgress) onProgress(downloaded, total || downloaded);
+          if (!out.write(chunk)) {
+            res.pause();
+            out.once('drain', () => res.resume());
+          }
+        });
+        res.on('end', () => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          out.end(() => resolve({ destPath, totalSize: total || downloaded }));
+        });
+        res.on('error', (err) => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          out.destroy();
+          reject(err);
+        });
+        out.on('error', (err) => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          res.destroy();
+          reject(err);
+        });
+      }
+    );
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 class TransferManager extends EventEmitter {
@@ -172,6 +248,37 @@ class TransferManager extends EventEmitter {
     return added.length;
   }
 
+  enqueueDirectUrlDownload(url, fileName, targetLocalDir) {
+    const destPath = path.join(targetLocalDir, fileName);
+    this._createTask({
+      type: 'download',
+      subtype: 'url-download',
+      name: fileName,
+      relativePath: fileName,
+      url,
+      destPath,
+      totalBytes: 0
+    });
+    this._pump();
+    this._emitState();
+    return 1;
+  }
+
+  enqueueUrlToDrive(url, fileName, targetDriveFolderId = 'root') {
+    this._createTask({
+      type: 'upload',
+      subtype: 'url-to-drive',
+      name: fileName,
+      relativePath: `${fileName} (Link → Drive)`,
+      url,
+      targetParentId: targetDriveFolderId,
+      totalBytes: 0
+    });
+    this._pump();
+    this._emitState();
+    return 1;
+  }
+
   _pump() {
     if (this.pausedAll) return;
     while (this.activeIds.size < this.concurrency) {
@@ -198,7 +305,46 @@ class TransferManager extends EventEmitter {
     this._emitState();
 
     try {
-      if (task.type === 'upload') {
+      if (task.subtype === 'url-to-drive') {
+        const tmpFile = path.join(os.tmpdir(), `gdrive_url_${task.id}_${task.name}`);
+        try {
+          const dlRes = await downloadHttpUrl({
+            url: task.url,
+            destPath: tmpFile,
+            signal: controller.signal,
+            onProgress: (downloaded, total) => {
+              task.transferredBytes = Math.round(downloaded * 0.5);
+              if (total > 0) task.totalBytes = total;
+            }
+          });
+          const fileSize = dlRes.totalSize || (await fs.promises.stat(tmpFile)).size;
+          task.totalBytes = fileSize;
+          await uploadFileResumable({
+            filePath: tmpFile,
+            fileName: task.name,
+            parentId: task.targetParentId,
+            fileSize,
+            chunkSizeBytes: this.uploadChunkSizeBytes,
+            signal: controller.signal,
+            onProgress: (sent, total) => {
+              task.transferredBytes = Math.round(fileSize * 0.5 + sent * 0.5);
+              if (total > 0) task.totalBytes = total;
+            }
+          });
+        } finally {
+          fs.unlink(tmpFile, () => {});
+        }
+      } else if (task.subtype === 'url-download') {
+        await downloadHttpUrl({
+          url: task.url,
+          destPath: task.destPath,
+          signal: controller.signal,
+          onProgress: (downloaded, total) => {
+            task.transferredBytes = downloaded;
+            if (total > 0) task.totalBytes = total;
+          }
+        });
+      } else if (task.type === 'upload') {
         const parentId = task.relativeDir
           ? await ensureFolderPath(task.relativeDir, task.targetParentId, this.folderCache)
           : task.targetParentId;

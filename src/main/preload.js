@@ -32,6 +32,12 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke('drive:getThumbnail', { fileId, thumbnailLink, size }),
   getMediaPreviewUrl: (fileId) => ipcRenderer.invoke('media:getPreviewUrl', fileId),
 
+  // Link Downloader
+  downloadFromLinksToPc: (links, targetLocalDir) =>
+    ipcRenderer.invoke('link:downloadToPc', { links, targetLocalDir }),
+  saveLinksToDrive: (links, targetFolderId) =>
+    ipcRenderer.invoke('link:saveToDrive', { links, targetFolderId }),
+
   // Transfers
   getTransferState: () => ipcRenderer.invoke('transfer:getState'),
   uploadPaths: (paths, targetFolderId) =>

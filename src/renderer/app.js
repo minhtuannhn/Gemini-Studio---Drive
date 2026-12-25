@@ -25,6 +25,26 @@ const navBackBtn = document.getElementById('navBackBtn');
 const navForwardBtn = document.getElementById('navForwardBtn');
 const navUpBtn = document.getElementById('navUpBtn');
 const sideMyDriveBtn = document.getElementById('sideMyDriveBtn');
+const sideLinkDownloadBtn = document.getElementById('sideLinkDownloadBtn');
+const linkDownloadView = document.getElementById('linkDownloadView');
+const linkInputArea = document.getElementById('linkInputArea');
+const ldPcDest = document.getElementById('ldPcDest');
+const ldDriveDest = document.getElementById('ldDriveDest');
+const ldChoosePcDirBtn = document.getElementById('ldChoosePcDirBtn');
+const ldChooseDriveDirBtn = document.getElementById('ldChooseDriveDirBtn');
+const ldDownloadPcBtn = document.getElementById('ldDownloadPcBtn');
+const ldSaveDriveBtn = document.getElementById('ldSaveDriveBtn');
+const ldClearBtn = document.getElementById('ldClearBtn');
+const ldStatusBox = document.getElementById('ldStatusBox');
+const drivePickerModal = document.getElementById('drivePickerModal');
+const closeDrivePickerBtn = document.getElementById('closeDrivePickerBtn');
+const cancelDrivePickerBtn = document.getElementById('cancelDrivePickerBtn');
+const confirmDrivePickerBtn = document.getElementById('confirmDrivePickerBtn');
+const dpBreadcrumbs = document.getElementById('dpBreadcrumbs');
+const dpFolderList = document.getElementById('dpFolderList');
+const folderHeroEl = document.querySelector('.folder-hero');
+const sortBarEl = document.querySelector('.sort-bar');
+const tableWrapEl = document.querySelector('.table-wrap');
 const storageBarFill = document.getElementById('storageBarFill');
 const storageLoggedOut = document.getElementById('storageLoggedOut');
 const heroIcon = document.getElementById('heroIcon');
@@ -395,6 +415,7 @@ function syncSettingsUI(s) {
   setSegmentsVal.textContent = s.downloadSegments;
   setChunkSize.value = String(s.uploadChunkSizeMB);
   setDownloadDir.value = s.downloadDir;
+  if (ldPcDest) ldPcDest.textContent = s.downloadDir || '';
   setClientId.value = s.clientId || '';
   setClientSecret.value = s.clientSecret || '';
 }
@@ -459,7 +480,190 @@ authBtn.addEventListener('click', async () => {
 });
 
 // --- Drive Browser ---
+function showExplorerView() {
+  linkDownloadView.classList.add('hidden');
+  sideLinkDownloadBtn.classList.remove('active');
+  folderHeroEl.classList.remove('hidden');
+  sortBarEl.classList.remove('hidden');
+  tableWrapEl.classList.remove('hidden');
+}
+
+function showLinkDownloadView() {
+  folderHeroEl.classList.add('hidden');
+  sortBarEl.classList.add('hidden');
+  tableWrapEl.classList.add('hidden');
+  linkDownloadView.classList.remove('hidden');
+  sideMyDriveBtn.classList.remove('active');
+  openTrashBtn.classList.remove('active');
+  sideLinkDownloadBtn.classList.add('active');
+  if (ldPcDest && !state.linkPcDir && state.settings?.downloadDir) {
+    state.linkPcDir = state.settings.downloadDir;
+  }
+  if (ldPcDest) {
+    ldPcDest.textContent = state.linkPcDir || state.settings?.downloadDir || '';
+  }
+  if (!state.linkDriveTarget) {
+    const folder = currentFolder();
+    state.linkDriveTarget = folder.id === 'trash'
+      ? { id: 'root', name: 'My Drive' }
+      : { id: folder.id, name: folder.name };
+  }
+  if (ldDriveDest) {
+    ldDriveDest.textContent = state.linkDriveTarget.name;
+  }
+  linkInputArea.focus();
+}
+
+ldChoosePcDirBtn.addEventListener('click', async () => {
+  const dir = await window.api.chooseDownloadDir();
+  if (dir) {
+    state.linkPcDir = dir;
+    ldPcDest.textContent = dir;
+  }
+});
+
+let dpBreadcrumbsStack = [{ id: 'root', name: 'My Drive' }];
+let dpSelectedFolder = null;
+
+async function loadDrivePickerFolder() {
+  const cur = dpBreadcrumbsStack[dpBreadcrumbsStack.length - 1];
+  dpSelectedFolder = null;
+  confirmDrivePickerBtn.textContent = `Chọn "${cur.name}"`;
+
+  dpBreadcrumbs.innerHTML = '';
+  dpBreadcrumbsStack.forEach((b, idx) => {
+    const span = document.createElement('span');
+    span.className = `crumb ${idx === dpBreadcrumbsStack.length - 1 ? 'active' : ''}`;
+    span.textContent = b.name;
+    span.addEventListener('click', () => {
+      dpBreadcrumbsStack = dpBreadcrumbsStack.slice(0, idx + 1);
+      loadDrivePickerFolder();
+    });
+    dpBreadcrumbs.appendChild(span);
+    if (idx < dpBreadcrumbsStack.length - 1) {
+      const sep = document.createElement('span');
+      sep.className = 'muted';
+      sep.textContent = '/';
+      dpBreadcrumbs.appendChild(sep);
+    }
+  });
+
+  dpFolderList.innerHTML = '<div class="muted small" style="padding:12px;">Đang tải thư mục...</div>';
+  try {
+    const res = await window.api.listFiles({ folderId: cur.id });
+    const folders = (res.files || []).filter((f) => f.mimeType === FOLDER_MIME);
+    if (!folders.length) {
+      dpFolderList.innerHTML = '<div class="muted small" style="padding:12px;">Không có thư mục con.</div>';
+      return;
+    }
+    dpFolderList.innerHTML = '';
+    for (const f of folders) {
+      const btn = document.createElement('button');
+      btn.className = 'dp-folder-item';
+      btn.innerHTML = `<span>📁</span><span></span>`;
+      btn.querySelector('span:last-child').textContent = f.name;
+      btn.addEventListener('click', () => {
+        dpFolderList.querySelectorAll('.dp-folder-item').forEach((el) => el.classList.remove('selected'));
+        btn.classList.add('selected');
+        dpSelectedFolder = { id: f.id, name: f.name };
+        confirmDrivePickerBtn.textContent = `Chọn "${f.name}"`;
+      });
+      btn.addEventListener('dblclick', () => {
+        dpBreadcrumbsStack.push({ id: f.id, name: f.name });
+        loadDrivePickerFolder();
+      });
+      dpFolderList.appendChild(btn);
+    }
+  } catch (err) {
+    dpFolderList.innerHTML = `<div class="muted small" style="padding:12px;">Lỗi: ${err.message}</div>`;
+  }
+}
+
+ldChooseDriveDirBtn.addEventListener('click', () => {
+  if (!state.loggedIn) return showToast('Vui lòng đăng nhập Google Drive trước.', 'error');
+  dpBreadcrumbsStack = [{ id: 'root', name: 'My Drive' }];
+  drivePickerModal.classList.remove('hidden');
+  loadDrivePickerFolder();
+});
+
+closeDrivePickerBtn.addEventListener('click', () => drivePickerModal.classList.add('hidden'));
+cancelDrivePickerBtn.addEventListener('click', () => drivePickerModal.classList.add('hidden'));
+confirmDrivePickerBtn.addEventListener('click', () => {
+  const chosen = dpSelectedFolder || dpBreadcrumbsStack[dpBreadcrumbsStack.length - 1];
+  state.linkDriveTarget = chosen;
+  ldDriveDest.textContent = chosen.name;
+  drivePickerModal.classList.add('hidden');
+});
+
+sideLinkDownloadBtn.addEventListener('click', showLinkDownloadView);
+
+ldClearBtn.addEventListener('click', () => {
+  linkInputArea.value = '';
+  ldStatusBox.classList.add('hidden');
+  linkInputArea.focus();
+});
+
+ldDownloadPcBtn.addEventListener('click', async () => {
+  if (!state.loggedIn) return showToast('Vui lòng đăng nhập Google Drive trước.', 'error');
+  const links = linkInputArea.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!links.length) return showToast('Vui lòng dán ít nhất 1 liên kết.', 'error');
+
+  try {
+    ldDownloadPcBtn.disabled = true;
+    ldSaveDriveBtn.disabled = true;
+    ldStatusBox.classList.remove('hidden');
+    ldStatusBox.textContent = 'Đang phân tích liên kết và thêm vào hàng đợi tải về PC...';
+    const res = await window.api.downloadFromLinksToPc(links, state.linkPcDir || state.settings?.downloadDir);
+    const msgs = [];
+    if (res.count > 0) msgs.push(`✓ Đã thêm ${res.count} tệp vào hàng đợi tải về PC.`);
+    if (res.errors?.length) msgs.push(`⚠ Lỗi:\n${res.errors.join('\n')}`);
+    ldStatusBox.textContent = msgs.join('\n\n') || 'Không có tệp nào được thêm.';
+    if (res.count > 0) showToast(`Đã thêm ${res.count} tệp vào hàng đợi tải về PC.`, 'success');
+  } catch (err) {
+    ldStatusBox.textContent = `Lỗi: ${err.message}`;
+    showToast(err.message, 'error');
+  } finally {
+    ldDownloadPcBtn.disabled = false;
+    ldSaveDriveBtn.disabled = false;
+  }
+});
+
+ldSaveDriveBtn.addEventListener('click', async () => {
+  if (!state.loggedIn) return showToast('Vui lòng đăng nhập Google Drive trước.', 'error');
+  const links = linkInputArea.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!links.length) return showToast('Vui lòng dán ít nhất 1 liên kết.', 'error');
+
+  const targetFolderId = state.linkDriveTarget?.id || (currentFolderId() === 'trash' ? 'root' : currentFolderId());
+  try {
+    ldDownloadPcBtn.disabled = true;
+    ldSaveDriveBtn.disabled = true;
+    ldStatusBox.classList.remove('hidden');
+    ldStatusBox.textContent = 'Đang lưu liên kết vào Google Drive...';
+    const res = await window.api.saveLinksToDrive(links, targetFolderId);
+    const msgs = [];
+    if (res.copiedCount > 0) {
+      msgs.push(`✓ Đã sao chép trực tiếp ${res.copiedCount} tệp vào Google Drive.`);
+      loadDriveFiles();
+    }
+    if (res.queuedCount > 0) {
+      msgs.push(`✓ Đã thêm ${res.queuedCount} liên kết tải và upload vào Google Drive.`);
+    }
+    if (res.errors?.length) msgs.push(`⚠ Lỗi:\n${res.errors.join('\n')}`);
+    ldStatusBox.textContent = msgs.join('\n\n') || 'Không có tệp nào được lưu.';
+    if (res.copiedCount > 0 || res.queuedCount > 0) {
+      showToast('Đã xử lý lưu liên kết vào Google Drive.', 'success');
+    }
+  } catch (err) {
+    ldStatusBox.textContent = `Lỗi: ${err.message}`;
+    showToast(err.message, 'error');
+  } finally {
+    ldDownloadPcBtn.disabled = false;
+    ldSaveDriveBtn.disabled = false;
+  }
+});
+
 async function loadDriveFiles() {
+  showExplorerView();
   if (!state.loggedIn) return;
   fileListBody.innerHTML = '<tr><td colspan="4" class="empty-state">Đang tải danh sách...</td></tr>';
   fileGrid.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;">Đang tải danh sách...</div>';
