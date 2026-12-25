@@ -45,3 +45,4 @@ npm start
    - Copy **Client ID** và **Client secret** (bắt đầu bằng `GOCSPX-...`).
 6. **Nhập vào ứng dụng**:
    - Mở **⚙ Cài đặt** trong **Gemini Studio - Drive**, dán **Client ID** và **Client Secret**, bấm **Lưu cài đặt** rồi nhấn **Đăng nhập Google**.
+"# Gemini-Studio---Drive" 
