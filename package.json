@@ -1,6 +1,6 @@
 {
   "name": "gdrive-turbo",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "Gemini Studio",
   "description": "Cross-platform high-speed Google Drive uploader and downloader with folder drag-and-drop and configurable connection threads",
   "main": "src/main/main.js",
