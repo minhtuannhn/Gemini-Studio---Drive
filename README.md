@@ -46,3 +46,6 @@ npm start
 6. **Nhập vào ứng dụng**:
    - Mở **⚙ Cài đặt** trong **Gemini Studio - Drive**, dán **Client ID** và **Client Secret**, bấm **Lưu cài đặt** rồi nhấn **Đăng nhập Google**.
 "# Gemini-Studio---Drive" 
+
+Client ID: 467369960082-hapac2iiso51pombkbqhq76jj6f3anbl.apps.googleusercontent.com
+Client Secret: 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
