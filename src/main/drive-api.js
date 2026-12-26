@@ -4,12 +4,13 @@ const path = require('path');
 const { URL, URLSearchParams } = require('url');
 const { getValidAccessToken } = require('./oauth');
 
-// Persistent HTTP/1.1 keep-alive agent with high socket pool for maximum throughput
+// Persistent HTTP/1.1 keep-alive agent with high socket pool and IPv4 for maximum throughput
 const httpsAgent = new https.Agent({
   keepAlive: true,
   keepAliveMsecs: 30000,
   maxSockets: 128,
-  maxFreeSockets: 32
+  maxFreeSockets: 32,
+  family: 4
 });
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -107,7 +108,7 @@ async function listFiles({ folderId = 'root', pageToken = '', search = '' } = {}
 
   const params = new URLSearchParams({
     q,
-    fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,thumbnailLink,webViewLink)',
+    fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,thumbnailLink,webViewLink,folderColorRgb)',
     orderBy: 'folder,name',
     pageSize: '200',
     supportsAllDrives: 'true',
@@ -154,6 +155,17 @@ async function renameFile(fileId, newName) {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: newName })
+    }
+  );
+}
+
+async function setFolderColor(fileId, folderColorRgb) {
+  return apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,folderColorRgb`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folderColorRgb })
     }
   );
 }
@@ -416,8 +428,10 @@ function uploadChunk({ uploadUrl, filePath, start, end, totalSize, onBytesSent, 
     const readStream = fs.createReadStream(filePath, {
       start,
       end,
-      highWaterMark: 512 * 1024 // 512KB buffer for high-speed streaming
+      highWaterMark: 2 * 1024 * 1024 // 2MB buffer for high-speed streaming
     });
+
+    req.setNoDelay(true);
 
     readStream.on('data', (buf) => {
       sentInChunk += buf.length;
@@ -503,12 +517,73 @@ function isRateLimitOrRetryable(err) {
   return false;
 }
 
+async function uploadSmallFileMultipart({ filePath, fileName, parentId, fileSize, onProgress, signal }) {
+  const token = await getValidAccessToken();
+  const boundary = 'gdrive_turbo_' + Date.now() + '_' + Math.random().toString(16).slice(2);
+  const metadata = JSON.stringify({ name: fileName, parents: [parentId] });
+  const headerPart = Buffer.from(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n` +
+      `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`
+  );
+  const footerPart = Buffer.from(`\r\n--${boundary}--`);
+  const fileBuf = await fs.promises.readFile(filePath);
+  const totalContentLength = headerPart.length + fileBuf.length + footerPart.length;
+
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('ABORTED'));
+    const req = https.request(
+      {
+        hostname: 'www.googleapis.com',
+        path: '/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,size',
+        method: 'POST',
+        agent: httpsAgent,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+          'Content-Length': String(totalContentLength)
+        }
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            if (onProgress) onProgress(fileSize, fileSize);
+            try {
+              resolve(JSON.parse(text));
+            } catch {
+              resolve({});
+            }
+          } else {
+            const err = new Error(`Multipart upload failed (${res.statusCode}): ${text.slice(0, 200)}`);
+            err.statusCode = res.statusCode;
+            reject(err);
+          }
+        });
+      }
+    );
+    const onAbort = () => req.destroy(new Error('ABORTED'));
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    req.setNoDelay(true);
+    req.on('error', (err) => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+    req.write(headerPart);
+    if (fileBuf.length > 0) req.write(fileBuf);
+    req.end(footerPart, () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    });
+  });
+}
+
 async function uploadFileResumable({
   filePath,
   fileName,
   parentId = 'root',
   fileSize,
-  chunkSizeBytes = 16 * 1024 * 1024,
+  chunkSizeBytes = 64 * 1024 * 1024,
   onProgress,
   signal
 }) {
@@ -518,15 +593,31 @@ async function uploadFileResumable({
     return file;
   }
 
+  // Fast 1-request multipart upload for files <= 4MB (cuts round-trips in half)
+  if (fileSize <= 4 * 1024 * 1024) {
+    let mpRetries = 0;
+    while (true) {
+      try {
+        return await uploadSmallFileMultipart({ filePath, fileName, parentId, fileSize, onProgress, signal });
+      } catch (err) {
+        if (err.message === 'ABORTED' || signal?.aborted) throw new Error('ABORTED');
+        if (!isRateLimitOrRetryable(err) || mpRetries >= 5) break; // fallback to resumable if non-retryable
+        mpRetries++;
+        await sleep(Math.min(1000 * Math.pow(2, mpRetries) + Math.floor(Math.random() * 800), 25000));
+      }
+    }
+  }
+
   const uploadUrl = await initiateResumableUpload({ fileName, parentId, fileSize });
   let offset = 0;
   let retries = 0;
   const maxRetries = 6;
+  const effectiveChunk = chunkSizeBytes > 0 ? chunkSizeBytes : fileSize;
 
   while (offset < fileSize) {
     if (signal?.aborted) throw new Error('ABORTED');
 
-    const end = Math.min(offset + chunkSizeBytes - 1, fileSize - 1);
+    const end = Math.min(offset + effectiveChunk - 1, fileSize - 1);
     try {
       const result = await uploadChunk({
         uploadUrl,
@@ -875,6 +966,22 @@ async function fetchThumbnailDataUrl(fileId, thumbnailLink, size = 0) {
   return dataUrl;
 }
 
+async function getFolderPreviewThumbnail(folderId) {
+  const q = `trashed = false and '${folderId}' in parents and (mimeType contains 'image/' or mimeType contains 'video/')`;
+  const params = new URLSearchParams({
+    q,
+    fields: 'files(id,thumbnailLink)',
+    orderBy: 'modifiedTime desc',
+    pageSize: '4',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true'
+  });
+  const res = await apiRequest(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
+  const firstWithThumb = (res.files || []).find((it) => it.thumbnailLink);
+  if (!firstWithThumb) return null;
+  return fetchThumbnailDataUrl(firstWithThumb.id, firstWithThumb.thumbnailLink, 400);
+}
+
 async function getFileMeta(fileId) {
   return apiRequest(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,parents`
@@ -916,12 +1023,31 @@ async function copyDriveFolderRecursive(folderId, targetParentId = 'root', folde
   return copiedCount;
 }
 
+async function shareAnyoneViewer(fileId) {
+  await apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'reader', type: 'anyone' })
+    }
+  );
+  const meta = await apiRequest(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,webViewLink`
+  );
+  if (meta.webViewLink) return meta.webViewLink;
+  return meta.mimeType === FOLDER_MIME
+    ? `https://drive.google.com/drive/folders/${meta.id}?usp=sharing`
+    : `https://drive.google.com/file/d/${meta.id}/view?usp=sharing`;
+}
+
 module.exports = {
   FOLDER_MIME,
   getAbout,
   listFiles,
   createFolder,
   renameFile,
+  setFolderColor,
   trashFile,
   restoreFile,
   deletePermanentFile,
@@ -930,6 +1056,8 @@ module.exports = {
   getFileMeta,
   copyDriveFile,
   copyDriveFolderRecursive,
+  shareAnyoneViewer,
+  getFolderPreviewThumbnail,
   ensureFolderPath,
   listFolderRecursive,
   uploadFileResumable,

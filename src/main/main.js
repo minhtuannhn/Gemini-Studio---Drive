@@ -2,13 +2,14 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, clipboard } = require('electron');
 const { loadSettings, saveSettings } = require('./settings');
 const { loginWithGoogle, getUserInfo, logout, isLoggedIn, getValidAccessToken } = require('./oauth');
-const { getAbout, listFiles, createFolder, renameFile, trashFile, restoreFile, deletePermanentFile, emptyTrash, moveFile, getFileMeta, copyDriveFile, copyDriveFolderRecursive, fetchThumbnailDataUrl } = require('./drive-api');
+const { getAbout, listFiles, createFolder, renameFile, setFolderColor, trashFile, restoreFile, deletePermanentFile, emptyTrash, moveFile, getFileMeta, copyDriveFile, copyDriveFolderRecursive, shareAnyoneViewer, getFolderPreviewThumbnail, fetchThumbnailDataUrl } = require('./drive-api');
 const { TransferManager } = require('./transfer-manager');
 
 const thumbnailCache = new Map();
+const folderPreviewCache = new Map();
 
 let mainWindow = null;
 let transferManager = null;
@@ -254,6 +255,48 @@ ipcMain.handle('dialog:chooseDownloadDir', async () => {
   return res.filePaths[0];
 });
 
+ipcMain.handle('dialog:chooseBackgroundImage', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Chọn hình nền',
+    properties: ['openFile'],
+    filters: [{ name: 'Hình ảnh', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'] }]
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  const fs = require('fs');
+  const src = res.filePaths[0];
+  const ext = path.extname(src).toLowerCase() || '.png';
+  const dir = path.join(app.getPath('userData'), 'background');
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, 'background' + ext);
+  fs.copyFileSync(src, dest);
+  // Xóa các file hình nền cũ (phần mở rộng khác)
+  for (const f of fs.readdirSync(dir)) {
+    if (f !== path.basename(dest)) {
+      try { fs.unlinkSync(path.join(dir, f)); } catch (_) { /* bỏ qua */ }
+    }
+  }
+  saveSettings({ backgroundImagePath: dest });
+  return dest;
+});
+
+ipcMain.handle('background:getImage', () => {
+  try {
+    const fs = require('fs');
+    const p = loadSettings().backgroundImagePath;
+    if (!p || !fs.existsSync(p)) return null;
+    const buf = fs.readFileSync(p);
+    const ext = path.extname(p).toLowerCase();
+    const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
+      : ext === '.gif' ? 'image/gif'
+      : ext === '.webp' ? 'image/webp'
+      : ext === '.bmp' ? 'image/bmp'
+      : 'image/png';
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch (_) {
+    return null;
+  }
+});
+
 ipcMain.handle('dialog:chooseUploadFiles', async () => {
   const res = await dialog.showOpenDialog(mainWindow, {
     properties: ['openFile', 'multiSelections']
@@ -358,6 +401,10 @@ ipcMain.handle('drive:rename', async (_event, { fileId, newName }) => {
   return renameFile(fileId, newName);
 });
 
+ipcMain.handle('drive:setFolderColor', async (_event, { fileId, folderColorRgb }) => {
+  return setFolderColor(fileId, folderColorRgb);
+});
+
 ipcMain.handle('drive:trash', async (_event, { fileId }) => {
   return trashFile(fileId);
 });
@@ -378,6 +425,12 @@ ipcMain.handle('drive:move', async (_event, { fileId, newParentId, oldParents })
   return moveFile(fileId, newParentId, oldParents);
 });
 
+ipcMain.handle('drive:shareAnyoneViewer', async (_event, { fileId }) => {
+  const url = await shareAnyoneViewer(fileId);
+  clipboard.writeText(url);
+  return url;
+});
+
 ipcMain.handle('drive:getThumbnail', async (_event, { fileId, thumbnailLink, size = 0 }) => {
   const cacheKey = `${fileId}:${size || 'default'}`;
   if (thumbnailCache.has(cacheKey)) return thumbnailCache.get(cacheKey);
@@ -390,6 +443,28 @@ ipcMain.handle('drive:getThumbnail', async (_event, { fileId, thumbnailLink, siz
     thumbnailCache.set(cacheKey, dataUrl);
   }
   return dataUrl;
+});
+
+ipcMain.handle('drive:getFolderPreview', async (_event, folderId) => {
+  if (folderPreviewCache.has(folderId)) return folderPreviewCache.get(folderId);
+  try {
+    const dataUrl = await getFolderPreviewThumbnail(folderId);
+    if (folderPreviewCache.size > 300) {
+      const firstKey = folderPreviewCache.keys().next().value;
+      folderPreviewCache.delete(firstKey);
+    }
+    folderPreviewCache.set(folderId, dataUrl || null);
+    return dataUrl || null;
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('drive:clearThumbnailCache', () => {
+  const count = thumbnailCache.size + folderPreviewCache.size;
+  thumbnailCache.clear();
+  folderPreviewCache.clear();
+  return count;
 });
 
 function parseLinkEntry(raw) {

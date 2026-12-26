@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
   chooseDownloadDir: () => ipcRenderer.invoke('dialog:chooseDownloadDir'),
+  chooseBackgroundImage: () => ipcRenderer.invoke('dialog:chooseBackgroundImage'),
+  getBackgroundImage: () => ipcRenderer.invoke('background:getImage'),
   chooseUploadFiles: () => ipcRenderer.invoke('dialog:chooseUploadFiles'),
   chooseUploadFolders: () => ipcRenderer.invoke('dialog:chooseUploadFolders'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
@@ -26,14 +28,21 @@ contextBridge.exposeInMainWorld('api', {
   listFiles: (params) => ipcRenderer.invoke('drive:list', params),
   createFolder: (name, parentId) => ipcRenderer.invoke('drive:createFolder', { name, parentId }),
   renameFile: (fileId, newName) => ipcRenderer.invoke('drive:rename', { fileId, newName }),
+  setFolderColor: (fileId, folderColorRgb) =>
+    ipcRenderer.invoke('drive:setFolderColor', { fileId, folderColorRgb }),
   trashFile: (fileId) => ipcRenderer.invoke('drive:trash', { fileId }),
   restoreFile: (fileId) => ipcRenderer.invoke('drive:restore', { fileId }),
   deletePermanentFile: (fileId) => ipcRenderer.invoke('drive:deletePermanent', { fileId }),
   emptyTrash: () => ipcRenderer.invoke('drive:emptyTrash'),
   moveFile: (fileId, newParentId, oldParents) =>
     ipcRenderer.invoke('drive:move', { fileId, newParentId, oldParents }),
+  shareAnyoneViewer: (fileId) =>
+    ipcRenderer.invoke('drive:shareAnyoneViewer', { fileId }),
   getThumbnail: (fileId, thumbnailLink, size = 0) =>
     ipcRenderer.invoke('drive:getThumbnail', { fileId, thumbnailLink, size }),
+  getFolderPreview: (folderId) =>
+    ipcRenderer.invoke('drive:getFolderPreview', folderId),
+  clearThumbnailCache: () => ipcRenderer.invoke('drive:clearThumbnailCache'),
   getMediaPreviewUrl: (fileId) => ipcRenderer.invoke('media:getPreviewUrl', fileId),
 
   // Link Downloader

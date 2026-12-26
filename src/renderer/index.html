@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div id="appBackground" class="app-background" aria-hidden="true"></div>
   <div id="dropOverlay" class="drop-overlay hidden">
     <div class="drop-overlay-box">
       <div class="drop-icon">📂</div>
@@ -137,6 +138,7 @@
           </div>
           <select id="filterTypeSelect" class="hidden"><option value="all">all</option></select>
           <select id="sortSelect" class="hidden"><option value="name_asc">name_asc</option></select>
+          <div id="colorFilterBar" class="color-filter-bar hidden" title="Lọc thư mục theo màu"></div>
         </div>
         <div class="sort-bar-right">
           <button id="emptyTrashBtn" class="btn btn-danger btn-xs hidden" title="Xóa vĩnh viễn toàn bộ thùng rác">🧹 Dọn sạch thùng rác</button>
@@ -214,6 +216,41 @@
         </div>
       </div>
     </section>
+
+    <!-- Right Panel: Transfer Queue -->
+    <section class="panel queue-panel">
+      <div class="queue-header">
+        <div>
+          <h3>Hàng đợi truyền tải</h3>
+          <div id="queueSummary" class="muted small">0 đang chạy • 0 chờ • 0 xong</div>
+        </div>
+        <div class="queue-controls">
+          <button id="openDownloadDirBtn" class="btn-queue-icon" title="Mở thư mục tải về">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v2"/><path d="M5 19h14a2 2 0 0 0 1.93-1.48l1.6-6A1.5 1.5 0 0 0 21.08 9.6H7.5a1.5 1.5 0 0 0-1.45 1.12L4.2 17.6A2 2 0 0 0 5 19z"/></svg>
+          </button>
+          <button id="pauseAllBtn" class="btn-queue-icon" title="Tạm dừng tất cả">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          </button>
+          <button id="resumeAllBtn" class="btn-queue-icon" title="Tiếp tục tất cả">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          </button>
+          <button id="clearDoneBtn" class="btn-queue-icon" title="Xóa các mục đã xong">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="queueTabs" class="queue-tabs">
+        <button class="queue-tab active" data-tab="all">Tất cả <span id="tabCountAll" class="tab-badge">0</span></button>
+        <button class="queue-tab" data-tab="active">Đang chạy <span id="tabCountActive" class="tab-badge">0</span></button>
+        <button class="queue-tab" data-tab="completed">Đã xong <span id="tabCountCompleted" class="tab-badge">0</span></button>
+        <button class="queue-tab" data-tab="error">Lỗi <span id="tabCountError" class="tab-badge">0</span></button>
+      </div>
+
+      <div id="transferList" class="transfer-list">
+        <div class="empty-state">Chưa có tác vụ upload hoặc download nào.</div>
+      </div>
+    </section>
   </main>
 
   <!-- Bottom Action & Status Bar -->
@@ -258,41 +295,6 @@
     </div>
   </footer>
 
-  <!-- Bottom Panel: Transfer Queue -->
-  <section class="panel queue-panel">
-    <div class="queue-header">
-      <div>
-        <h3>Hàng đợi truyền tải</h3>
-        <div id="queueSummary" class="muted small">0 đang chạy • 0 chờ • 0 xong</div>
-      </div>
-      <div class="queue-controls">
-        <button id="openDownloadDirBtn" class="btn-queue-icon" title="Mở thư mục tải về">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v2"/><path d="M5 19h14a2 2 0 0 0 1.93-1.48l1.6-6A1.5 1.5 0 0 0 21.08 9.6H7.5a1.5 1.5 0 0 0-1.45 1.12L4.2 17.6A2 2 0 0 0 5 19z"/></svg>
-        </button>
-        <button id="pauseAllBtn" class="btn-queue-icon" title="Tạm dừng tất cả">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
-        </button>
-        <button id="resumeAllBtn" class="btn-queue-icon" title="Tiếp tục tất cả">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-        </button>
-        <button id="clearDoneBtn" class="btn-queue-icon" title="Xóa các mục đã xong">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-        </button>
-      </div>
-    </div>
-
-    <div id="queueTabs" class="queue-tabs">
-      <button class="queue-tab active" data-tab="all">Tất cả <span id="tabCountAll" class="tab-badge">0</span></button>
-      <button class="queue-tab" data-tab="active">Đang chạy <span id="tabCountActive" class="tab-badge">0</span></button>
-      <button class="queue-tab" data-tab="completed">Đã xong <span id="tabCountCompleted" class="tab-badge">0</span></button>
-      <button class="queue-tab" data-tab="error">Lỗi <span id="tabCountError" class="tab-badge">0</span></button>
-    </div>
-
-    <div id="transferList" class="transfer-list">
-      <div class="empty-state">Chưa có tác vụ upload hoặc download nào.</div>
-    </div>
-  </section>
-
   <!-- Settings Modal -->
   <div id="settingsModal" class="modal hidden">
     <div class="modal-backdrop"></div>
@@ -332,10 +334,12 @@
               <span class="hint">Chunk lớn hơn giúp tối đa băng thông mạng tốc độ cao</span>
             </label>
             <select id="setChunkSize" class="select-input">
-              <option value="8">8 MB</option>
-              <option value="16" selected>16 MB (Khuyên dùng)</option>
+              <option value="16">16 MB</option>
               <option value="32">32 MB</option>
-              <option value="64">64 MB</option>
+              <option value="64" selected>64 MB (Khuyên dùng)</option>
+              <option value="128">128 MB</option>
+              <option value="256">256 MB</option>
+              <option value="0">Toàn bộ file (Tối đa tốc độ)</option>
             </select>
           </div>
         </div>
@@ -345,6 +349,30 @@
           <div class="dir-row">
             <input id="setDownloadDir" type="text" readonly class="text-input" />
             <button id="chooseDownloadDirBtn" class="btn btn-secondary">Chọn...</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <h4>Giao diện & Hình nền</h4>
+          <div class="dir-row">
+            <input id="setBackgroundPath" type="text" readonly class="text-input" placeholder="Chưa chọn hình nền (mặc định)" />
+            <button id="chooseBackgroundBtn" class="btn btn-secondary">Chọn...</button>
+            <button id="removeBackgroundBtn" class="btn btn-secondary" title="Xóa hình nền">✕</button>
+          </div>
+          <p class="hint" style="margin-top:6px">Hình nền sẽ hiển thị phía sau giao diện. Kết hợp với hiệu ứng kính mờ bên dưới.</p>
+          <label class="checkbox-row" style="margin-top:10px">
+            <input id="setGlassBlur" type="checkbox" />
+            <span>
+              <strong>Hiệu ứng kính mờ đổ bóng (Glassmorphism)</strong><br />
+              <span class="hint">Làm thanh bên, thanh trên và hộp thoại trong suốt + mờ nhòe để lộ hình nền phía sau.</span>
+            </span>
+          </label>
+          <div class="form-row" style="margin-top: 4px;">
+            <label>
+              <span>Bộ nhớ đệm Thumbnail (Ảnh & Thư mục)</span>
+              <span class="hint">Xóa cache cũ và tải lại ảnh xem trước mới nhất từ Google Drive</span>
+            </label>
+            <button id="clearThumbCacheBtn" type="button" class="btn btn-secondary">🧹 Xóa & Cập nhật</button>
           </div>
         </div>
 
@@ -473,6 +501,12 @@
       </span>
       <span>Mở trong Google Drive</span>
     </button>
+    <button id="ctxShareLinkBtn" class="ctx-item">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      </span>
+      <span>Lấy link chia sẻ (Ai cũng xem được)</span>
+    </button>
     <div class="ctx-sep"></div>
     <button id="ctxDownloadBtn" class="ctx-item ctx-primary">
       <span class="ctx-icon">
@@ -486,6 +520,10 @@
       </span>
       <span id="ctxToggleFavText">Thêm vào yêu thích</span>
     </button>
+    <div id="ctxColorSection" class="ctx-color-section hidden">
+      <div class="ctx-color-label">🎨 Gắn màu thư mục</div>
+      <div id="ctxColorPalette" class="ctx-color-palette"></div>
+    </div>
     <div class="ctx-sep"></div>
     <button id="ctxCutBtn" class="ctx-item">
       <span class="ctx-icon">

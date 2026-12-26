@@ -7,6 +7,7 @@ const state = {
   selectedIds: new Set(),
   searchQuery: '',
   filterType: 'all',
+  filterColor: '',
   sortBy: 'name_asc',
   viewMode: localStorage.getItem('gdrive_view_mode') || 'list',
   thumbZoom: Math.min(2.6, Math.max(0.6, parseFloat(localStorage.getItem('gdrive_thumb_zoom')) || 1)),
@@ -115,6 +116,14 @@ const chooseDownloadDirBtn = document.getElementById('chooseDownloadDirBtn');
 const setClientId = document.getElementById('setClientId');
 const setClientSecret = document.getElementById('setClientSecret');
 
+// Background & glass effect
+const appBackgroundEl = document.getElementById('appBackground');
+const setBackgroundPath = document.getElementById('setBackgroundPath');
+const chooseBackgroundBtn = document.getElementById('chooseBackgroundBtn');
+const removeBackgroundBtn = document.getElementById('removeBackgroundBtn');
+const setGlassBlur = document.getElementById('setGlassBlur');
+const clearThumbCacheBtn = document.getElementById('clearThumbCacheBtn');
+
 // New folder modal
 const newFolderModal = document.getElementById('newFolderModal');
 const newFolderNameInput = document.getElementById('newFolderNameInput');
@@ -152,8 +161,12 @@ const ctxDownloadText = document.getElementById('ctxDownloadText');
 const ctxOpenFolderBtn = document.getElementById('ctxOpenFolderBtn');
 const ctxNewFolderBtn = document.getElementById('ctxNewFolderBtn');
 const ctxOpenDriveBtn = document.getElementById('ctxOpenDriveBtn');
+const ctxShareLinkBtn = document.getElementById('ctxShareLinkBtn');
 const ctxToggleFavBtn = document.getElementById('ctxToggleFavBtn');
 const ctxToggleFavText = document.getElementById('ctxToggleFavText');
+const ctxColorSection = document.getElementById('ctxColorSection');
+const ctxColorPalette = document.getElementById('ctxColorPalette');
+const colorFilterBar = document.getElementById('colorFilterBar');
 const ctxCutBtn = document.getElementById('ctxCutBtn');
 const ctxCutText = document.getElementById('ctxCutText');
 const ctxPasteBtn = document.getElementById('ctxPasteBtn');
@@ -226,6 +239,7 @@ async function init() {
   applyThumbZoom();
   applyQueueVisibilityUI();
   applyThemeUI();
+  applyAppearanceUI(state.settings);
   renderFavorites();
   renderLocalPc();
 }
@@ -309,8 +323,37 @@ function applyThemeUI() {
   themeSelect.value = theme;
 }
 
+// --- Background image & glassmorphism ---
+function applyGlassUI(enabled) {
+  document.documentElement.classList.toggle('glass-enabled', Boolean(enabled));
+}
+
+async function refreshBackground() {
+  try {
+    const dataUrl = await window.api.getBackgroundImage();
+    if (dataUrl) {
+      appBackgroundEl.style.backgroundImage = `url("${dataUrl}")`;
+      appBackgroundEl.classList.add('active');
+    } else {
+      appBackgroundEl.style.backgroundImage = '';
+      appBackgroundEl.classList.remove('active');
+    }
+    document.documentElement.classList.toggle('has-background', Boolean(dataUrl));
+  } catch (_) {
+    appBackgroundEl.style.backgroundImage = '';
+    appBackgroundEl.classList.remove('active');
+    document.documentElement.classList.remove('has-background');
+  }
+}
+
+function applyAppearanceUI(s) {
+  applyGlassUI(s?.glassBlurEnabled);
+  refreshBackground();
+}
+
 function applyQueueVisibilityUI() {
   queuePanelEl.classList.toggle('hidden', !state.queueVisible);
+  workspaceEl.classList.toggle('queue-hidden', !state.queueVisible);
   toggleQueueBtn.textContent = state.queueVisible ? '📋 Ẩn hàng đợi' : '📋 Hiện hàng đợi';
 }
 
@@ -381,42 +424,118 @@ function getFileIcon(f) {
 }
 
 const thumbCache = new Map();
+const folderPreviewThumbCache = new Map();
 
-const WIN_FOLDER_SVG = `<svg width="68" height="60" viewBox="0 0 68 60" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 10C4 6.68629 6.68629 4 10 4H24.3431C25.9344 4 27.4606 4.63214 28.5858 5.75736L32.8284 10H58C61.3137 10 64 12.6863 64 16V50C64 53.3137 61.3137 56 58 56H10C6.68629 56 4 53.3137 4 50V10Z" fill="#E5A91C"/><path d="M4 18C4 15.7909 5.79086 14 8 14H24L29 18H60C62.2091 18 64 19.7909 64 22V50C64 53.3137 61.3137 56 58 56H10C6.68629 56 4 53.3137 4 50V18Z" fill="#FFD666"/></svg>`;
+// Standard Google Drive Folder Palette
+const DRIVE_FOLDER_COLORS = [
+  { hex: '#8f8f8f', name: 'Mặc định (Xám)' },
+  { hex: '#ac725e', name: 'Nâu đất' },
+  { hex: '#d06b64', name: 'Đỏ san hô' },
+  { hex: '#f83a22', name: 'Đỏ tươi' },
+  { hex: '#fa573c', name: 'Đỏ cam' },
+  { hex: '#ff7537', name: 'Cam' },
+  { hex: '#ffad46', name: 'Vàng cam' },
+  { hex: '#fad165', name: 'Vàng' },
+  { hex: '#16a765', name: 'Xanh lá' },
+  { hex: '#42d692', name: 'Xanh bạc hà' },
+  { hex: '#9fe1e7', name: 'Xanh ngọc' },
+  { hex: '#4986e7', name: 'Xanh dương' },
+  { hex: '#9fc6e7', name: 'Xanh da trời' },
+  { hex: '#9a9cff', name: 'Tím oải hương' },
+  { hex: '#b99aff', name: 'Tím' },
+  { hex: '#f691b2', name: 'Hồng' },
+  { hex: '#cd74e6', name: 'Tím hồng' },
+  { hex: '#cabdbf', name: 'Xám tro' }
+];
+
+function darkenHex(hex, amount = 0.2) {
+  const clean = (hex || '').replace('#', '');
+  if (clean.length !== 6) return '#E5A91C';
+  const r = Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * (1 - amount)));
+  const g = Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * (1 - amount)));
+  const b = Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * (1 - amount)));
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+function getFolderDisplayColors(folderColorRgb) {
+  const normalized = (folderColorRgb || '').toLowerCase();
+  if (!normalized || normalized === '#8f8f8f' || normalized === '#5f6368') {
+    return { back: '#E5A91C', front: '#FFD666', raw: normalized || '#8f8f8f' };
+  }
+  return { back: darkenHex(normalized, 0.22), front: normalized, raw: normalized };
+}
+
+function createFolderSvgElement(folderColorRgb, width = 68, height = 60, previewDataUrl = null, clipId = '') {
+  const { back, front } = getFolderDisplayColors(folderColorRgb);
+  const wrap = document.createElement('span');
+  wrap.style.display = 'inline-flex';
+  wrap.style.alignItems = 'center';
+  wrap.style.justifyContent = 'center';
+  wrap.style.flexShrink = '0';
+
+  if (previewDataUrl) {
+    const safeId = clipId || `fclip_${Math.random().toString(36).slice(2, 9)}`;
+    wrap.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 68 60" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="${safeId}"><rect x="7" y="12" width="54" height="40" rx="3"/></clipPath></defs><path d="M4 10C4 6.68629 6.68629 4 10 4H24.3431C25.9344 4 27.4606 4.63214 28.5858 5.75736L32.8284 10H58C61.3137 10 64 12.6863 64 16V50C64 53.3137 61.3137 56 58 56H10C6.68629 56 4 53.3137 4 50V10Z" fill="${back}"/><image href="${previewDataUrl}" x="7" y="12" width="54" height="40" preserveAspectRatio="xMidYMid slice" clip-path="url(#${safeId})"/><path d="M4 47C4 45.3431 5.34315 44 7 44H24L29 41H61C62.6569 41 64 42.3431 64 44V50C64 53.3137 61.3137 56 58 56H10C6.68629 56 4 53.3137 4 50V47Z" fill="${front}"/></svg>`;
+  } else {
+    wrap.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 68 60" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 10C4 6.68629 6.68629 4 10 4H24.3431C25.9344 4 27.4606 4.63214 28.5858 5.75736L32.8284 10H58C61.3137 10 64 12.6863 64 16V50C64 53.3137 61.3137 56 58 56H10C6.68629 56 4 53.3137 4 50V10Z" fill="${back}"/><path d="M4 18C4 15.7909 5.79086 14 8 14H24L29 18H60C62.2091 18 64 19.7909 64 22V50C64 53.3137 61.3137 56 58 56H10C6.68629 56 4 53.3137 4 50V18Z" fill="${front}"/></svg>`;
+  }
+  return wrap;
+}
 
 function createFileVisual(f, mode) {
-  if (mode === 'grid' && f.mimeType === FOLDER_MIME) {
-    const wrap = document.createElement('span');
-    wrap.innerHTML = WIN_FOLDER_SVG;
-    return wrap;
+  if (f.mimeType === FOLDER_MIME) {
+    if (mode === 'grid') {
+      if (folderPreviewThumbCache.has(f.id)) {
+        return createFolderSvgElement(f.folderColorRgb, 68, 60, folderPreviewThumbCache.get(f.id), `fclip_${f.id}`);
+      }
+      const el = createFolderSvgElement(f.folderColorRgb, 68, 60);
+      window.api.getFolderPreview(f.id).then((dataUrl) => {
+        folderPreviewThumbCache.set(f.id, dataUrl || null);
+        if (!dataUrl || !el.isConnected) return;
+        el.replaceWith(createFolderSvgElement(f.folderColorRgb, 68, 60, dataUrl, `fclip_${f.id}`));
+      }).catch(() => {});
+      return el;
+    }
+    if (mode === 'list') return createFolderSvgElement(f.folderColorRgb, 22, 19);
+    if (mode === 'compact') return createFolderSvgElement(f.folderColorRgb, 16, 14);
   }
 
   const span = document.createElement('span');
   span.textContent = getFileIcon(f);
 
-  const isImage = getFileCategory(f) === 'image';
-  if (!isImage || !f.thumbnailLink) {
+  const cat = getFileCategory(f);
+  const canPreviewThumb = (cat === 'image' || cat === 'video') && Boolean(f.thumbnailLink);
+  if (!canPreviewThumb) {
     return span;
   }
 
-  const cached = thumbCache.get(f.id);
-  if (cached) {
+  const buildThumbEl = (src) => {
     const img = document.createElement('img');
-    img.src = cached;
+    img.src = src;
     img.alt = f.name;
     img.className = mode === 'grid' ? 'grid-thumb' : 'list-thumb';
+    if (cat === 'video' && mode === 'grid') {
+      const box = document.createElement('div');
+      box.className = 'video-thumb-wrap';
+      const badge = document.createElement('span');
+      badge.className = 'video-play-badge';
+      badge.textContent = '▶';
+      box.append(img, badge);
+      return box;
+    }
     return img;
+  };
+
+  const cached = thumbCache.get(f.id);
+  if (cached) {
+    return buildThumbEl(cached);
   }
 
   // Load thumbnail via main process (handles Google OAuth & avoids 403)
   window.api.getThumbnail(f.id, f.thumbnailLink).then((dataUrl) => {
     if (!dataUrl || !span.isConnected) return;
     thumbCache.set(f.id, dataUrl);
-    const img = document.createElement('img');
-    img.src = dataUrl;
-    img.alt = f.name;
-    img.className = mode === 'grid' ? 'grid-thumb' : 'list-thumb';
-    span.replaceWith(img);
+    span.replaceWith(buildThumbEl(dataUrl));
   }).catch(() => {});
 
   return span;
@@ -426,6 +545,11 @@ function getDisplayedFiles() {
   let list = state.files.slice();
   if (state.filterType !== 'all') {
     list = list.filter((f) => getFileCategory(f) === state.filterType);
+  }
+  if (state.filterColor) {
+    list = list.filter(
+      (f) => f.mimeType === FOLDER_MIME && (f.folderColorRgb || '#8f8f8f').toLowerCase() === state.filterColor
+    );
   }
 
   list.sort((a, b) => {
@@ -481,6 +605,8 @@ function syncSettingsUI(s) {
   if (ldPcDest) ldPcDest.textContent = s.downloadDir || '';
   setClientId.value = s.clientId || '';
   setClientSecret.value = s.clientSecret || '';
+  setBackgroundPath.value = s.backgroundImagePath || '';
+  setGlassBlur.checked = Boolean(s.glassBlurEnabled);
 }
 
 function updateAuthUI(auth) {
@@ -805,6 +931,51 @@ function updateHeroAndCategoryCounts() {
   document.getElementById('catCountVideo').textContent = String(videoCount);
   document.getElementById('catCountDoc').textContent = String(docCount);
   document.getElementById('catCountArch').textContent = String(archCount);
+  renderColorFilterBar();
+}
+
+function renderColorFilterBar() {
+  if (!colorFilterBar) return;
+  const usedColors = new Map();
+  for (const f of state.files) {
+    if (f.mimeType !== FOLDER_MIME) continue;
+    const raw = (f.folderColorRgb || '').toLowerCase();
+    if (raw && raw !== '#8f8f8f' && raw !== '#5f6368') {
+      usedColors.set(raw, (usedColors.get(raw) || 0) + 1);
+    }
+  }
+  if (usedColors.size === 0) {
+    colorFilterBar.classList.add('hidden');
+    if (state.filterColor) state.filterColor = '';
+    return;
+  }
+
+  colorFilterBar.classList.remove('hidden');
+  colorFilterBar.innerHTML = '';
+
+  const allBtn = document.createElement('button');
+  allBtn.className = `color-filter-all ${!state.filterColor ? 'active' : ''}`;
+  allBtn.title = 'Hiện tất cả màu';
+  allBtn.addEventListener('click', () => {
+    state.filterColor = '';
+    renderColorFilterBar();
+    renderFileList();
+  });
+  colorFilterBar.appendChild(allBtn);
+
+  for (const [hex, count] of usedColors.entries()) {
+    const btn = document.createElement('button');
+    btn.className = `color-filter-btn ${state.filterColor === hex ? 'active' : ''}`;
+    btn.style.background = hex;
+    const colorInfo = DRIVE_FOLDER_COLORS.find((c) => c.hex === hex);
+    btn.title = `${colorInfo ? colorInfo.name : hex} (${count} thư mục)`;
+    btn.addEventListener('click', () => {
+      state.filterColor = state.filterColor === hex ? '' : hex;
+      renderColorFilterBar();
+      renderFileList();
+    });
+    colorFilterBar.appendChild(btn);
+  }
 }
 
 function renderBreadcrumbs() {
@@ -1007,9 +1178,8 @@ function renderFileList() {
         updateDownloadBtn();
       });
 
-      const iconEl = document.createElement('span');
-      iconEl.className = 'compact-icon';
-      iconEl.textContent = getFileIcon(f);
+      const iconEl = createFileVisual(f, 'compact');
+      iconEl.classList.add('compact-icon');
 
       const nameEl = document.createElement('span');
       nameEl.className = 'compact-name';
@@ -1369,6 +1539,40 @@ openDownloadDirBtn.addEventListener('click', async () => {
   }
 });
 
+function renderContextColorPalette(file) {
+  const targets = getSelectedItemsOrTarget(file).filter((it) => it.mimeType === FOLDER_MIME);
+  if (!targets.length) {
+    ctxColorSection.classList.add('hidden');
+    return;
+  }
+  ctxColorSection.classList.remove('hidden');
+  ctxColorPalette.innerHTML = '';
+  const currentHex = (file.folderColorRgb || '#8f8f8f').toLowerCase();
+
+  for (const c of DRIVE_FOLDER_COLORS) {
+    const btn = document.createElement('button');
+    btn.className = `ctx-color-swatch ${currentHex === c.hex ? 'active' : ''}`;
+    btn.style.background = c.hex;
+    btn.title = c.name;
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      closeContextMenu();
+      try {
+        await Promise.all(targets.map((t) => window.api.setFolderColor(t.id, c.hex)));
+        for (const t of targets) {
+          t.folderColorRgb = c.hex;
+        }
+        renderColorFilterBar();
+        renderFileList();
+        showToast(`Đã đổi màu ${targets.length} thư mục → ${c.name}.`, 'success');
+      } catch (err) {
+        showToast(`Lỗi gắn màu: ${err.message}`, 'error');
+      }
+    });
+    ctxColorPalette.appendChild(btn);
+  }
+}
+
 // --- Context Menu ---
 function openContextMenu(x, y, file) {
   contextTargetFile = file;
@@ -1382,8 +1586,10 @@ function openContextMenu(x, y, file) {
     ctxOpenFolderBtn.classList.add('hidden');
     ctxNewFolderBtn.classList.toggle('hidden', isTrash);
     ctxOpenDriveBtn.classList.toggle('hidden', isTrash);
+    ctxShareLinkBtn.classList.add('hidden');
     ctxDownloadBtn.classList.add('hidden');
     ctxToggleFavBtn.classList.add('hidden');
+    ctxColorSection.classList.add('hidden');
     ctxCutBtn.classList.add('hidden');
     ctxRenameBtn.classList.add('hidden');
     ctxDeleteBtn.classList.add('hidden');
@@ -1398,8 +1604,10 @@ function openContextMenu(x, y, file) {
     ctxNewFolderBtn.classList.add('hidden');
     ctxOpenFolderBtn.classList.add('hidden');
     ctxOpenDriveBtn.classList.add('hidden');
+    ctxShareLinkBtn.classList.add('hidden');
     ctxDownloadBtn.classList.add('hidden');
     ctxToggleFavBtn.classList.add('hidden');
+    ctxColorSection.classList.add('hidden');
     ctxCutBtn.classList.add('hidden');
     ctxPasteBtn.classList.add('hidden');
     ctxRenameBtn.classList.add('hidden');
@@ -1415,6 +1623,7 @@ function openContextMenu(x, y, file) {
 
     ctxNewFolderBtn.classList.add('hidden');
     ctxOpenDriveBtn.classList.remove('hidden');
+    ctxShareLinkBtn.classList.remove('hidden');
     ctxDownloadBtn.classList.remove('hidden');
     ctxToggleFavBtn.classList.remove('hidden');
     ctxCutBtn.classList.remove('hidden');
@@ -1429,6 +1638,7 @@ function openContextMenu(x, y, file) {
     ctxOpenFolderBtn.classList.toggle('hidden', !isFolder);
     const isFav = state.favorites.some((fav) => fav.id === file.id);
     ctxToggleFavText.textContent = isFav ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích';
+    renderContextColorPalette(file);
     ctxCutText.textContent = multiSelected
       ? `Cắt (${state.selectedIds.size} mục)`
       : 'Cắt (Ctrl+X)';
@@ -1654,6 +1864,19 @@ ctxOpenDriveBtn.addEventListener('click', () => {
       : `https://drive.google.com/file/d/${contextTargetFile.id}/view`);
   window.api.openExternal(url);
   closeContextMenu();
+});
+
+ctxShareLinkBtn.addEventListener('click', async () => {
+  if (!contextTargetFile) return;
+  const target = contextTargetFile;
+  closeContextMenu();
+  try {
+    showToast(`Đang tạo link chia sẻ cho "${target.name}"...`, 'info');
+    const shareUrl = await window.api.shareAnyoneViewer(target.id);
+    showToast(`Đã sao chép link chia sẻ (Chế độ xem): ${shareUrl}`, 'success');
+  } catch (err) {
+    showToast(`Lỗi chia sẻ: ${err.message}`, 'error');
+  }
 });
 
 ctxCutBtn.addEventListener('click', () => {
@@ -2050,39 +2273,34 @@ function renderTransfers(snapshot) {
   for (const t of filteredTasks) {
     const pct = t.totalBytes > 0 ? Math.min(100, (t.transferredBytes / t.totalBytes) * 100) : (t.status === 'completed' ? 100 : 0);
     const card = document.createElement('div');
-    card.className = `transfer-item ${t.status === 'completed' ? 'is-done' : ''}`;
+    card.className = `transfer-item ${t.status === 'completed' ? 'is-done' : ''} ${t.status === 'error' ? 'is-error' : ''}`;
+    card.title = `${t.relativePath || t.name}${t.error ? `\nLỗi: ${t.error}` : ''}`;
 
     const icon = t.type === 'upload' ? '↑' : '↓';
     const statusText = {
       queued: 'Chờ',
-      active: `${pct.toFixed(0)}% • ${formatSpeed(t.speedBps)}`,
-      paused: `${pct.toFixed(0)}% • Dừng`,
-      completed: `${formatBytes(t.totalBytes)} • Xong`,
-      error: 'Lỗi',
+      active: `${pct.toFixed(0)}%`,
+      paused: `Dừng ${pct.toFixed(0)}%`,
+      completed: '✓ Xong',
+      error: '✕ Lỗi',
       cancelled: 'Đã hủy'
     }[t.status] || t.status;
 
-    const sizeDetail = t.status === 'completed'
-      ? statusText
-      : `${formatBytes(t.transferredBytes)}/${formatBytes(t.totalBytes)} • ${statusText}`;
-
     card.innerHTML = `
       <div class="ti-top">
-        <div class="ti-title">
-          <span class="ti-dir ${t.type}">${icon}</span>
-          <span class="ti-path" title="${t.relativePath}">${t.relativePath}</span>
-        </div>
-        <div class="ti-right">
-          <span class="ti-stat">${sizeDetail}</span>
-          <div class="ti-actions"></div>
-        </div>
+        <span class="ti-dir ${t.type}">${icon}</span>
+        <span class="ti-name"></span>
+      </div>
+      <div class="ti-bottom">
+        <span class="ti-status-badge ${t.status}">${statusText}</span>
+        <div class="ti-actions"></div>
       </div>
       ${t.status === 'completed' ? '' : `
       <div class="ti-bar-bg">
         <div class="ti-bar-fill ${t.type} ${t.status === 'error' ? 'error' : ''}" style="width: ${pct.toFixed(1)}%"></div>
       </div>`}
-      ${t.error ? `<div class="ti-error">${t.error}</div>` : ''}
     `;
+    card.querySelector('.ti-name').textContent = t.name;
 
     const actions = card.querySelector('.ti-actions');
     if (t.status === 'active' || t.status === 'queued') {
@@ -2207,6 +2425,45 @@ chooseDownloadDirBtn.addEventListener('click', async () => {
   if (dir) setDownloadDir.value = dir;
 });
 
+chooseBackgroundBtn.addEventListener('click', async () => {
+  const dest = await window.api.chooseBackgroundImage();
+  if (dest) {
+    setBackgroundPath.value = dest;
+    state.settings = await window.api.saveSettings({ backgroundImagePath: dest });
+    applyAppearanceUI(state.settings);
+    showToast('Đã áp dụng hình nền.', 'success');
+  }
+});
+
+removeBackgroundBtn.addEventListener('click', async () => {
+  state.settings = await window.api.saveSettings({ backgroundImagePath: '' });
+  setBackgroundPath.value = '';
+  applyAppearanceUI(state.settings);
+  showToast('Đã xoá hình nền.', 'success');
+});
+
+setGlassBlur.addEventListener('change', async () => {
+  state.settings = await window.api.saveSettings({ glassBlurEnabled: setGlassBlur.checked });
+  applyGlassUI(setGlassBlur.checked);
+});
+
+clearThumbCacheBtn.addEventListener('click', async () => {
+  try {
+    clearThumbCacheBtn.disabled = true;
+    const cleared = await window.api.clearThumbnailCache();
+    thumbCache.clear();
+    folderPreviewThumbCache.clear();
+    showToast(`Đã dọn sạch ${cleared} cache & đang cập nhật lại thumbnail...`, 'success');
+    if (state.loggedIn) {
+      await loadDriveFiles();
+    }
+  } catch (err) {
+    showToast(`Lỗi xóa cache: ${err.message}`, 'error');
+  } finally {
+    clearThumbCacheBtn.disabled = false;
+  }
+});
+
 document.getElementById('openCloudConsoleLink').addEventListener('click', (e) => {
   e.preventDefault();
   window.api.openExternal('https://console.cloud.google.com/auth/clients');
@@ -2227,9 +2484,12 @@ saveSettingsBtn.addEventListener('click', async () => {
     uploadChunkSizeMB: Number(setChunkSize.value),
     downloadDir: setDownloadDir.value,
     clientId: setClientId.value.trim(),
-    clientSecret: setClientSecret.value.trim()
+    clientSecret: setClientSecret.value.trim(),
+    backgroundImagePath: setBackgroundPath.value.trim(),
+    glassBlurEnabled: Boolean(setGlassBlur.checked)
   });
   syncSettingsUI(state.settings);
+  applyAppearanceUI(state.settings);
   settingsModal.classList.add('hidden');
   showToast('Đã lưu cài đặt.', 'success');
 });

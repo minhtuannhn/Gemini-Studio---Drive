@@ -121,7 +121,8 @@ class TransferManager extends EventEmitter {
     const settings = loadSettings();
     this.concurrency = settings.concurrency || 6;
     this.downloadSegments = settings.downloadSegments || 4;
-    this.uploadChunkSizeBytes = (settings.uploadChunkSizeMB || 16) * 1024 * 1024;
+    const initChunkMB = settings.uploadChunkSizeMB !== undefined ? Number(settings.uploadChunkSizeMB) : 64;
+    this.uploadChunkSizeBytes = initChunkMB === 0 ? 0 : initChunkMB * 1024 * 1024;
 
     this._lastSampleTime = Date.now();
     this._speedTimer = setInterval(() => this._sampleSpeeds(), 350);
@@ -142,7 +143,8 @@ class TransferManager extends EventEmitter {
       this.downloadSegments = Math.max(1, Math.min(16, parseInt(downloadSegments, 10) || 4));
     }
     if (uploadChunkSizeMB !== undefined) {
-      this.uploadChunkSizeBytes = (Number(uploadChunkSizeMB) || 16) * 1024 * 1024;
+      const mb = Number(uploadChunkSizeMB);
+      this.uploadChunkSizeBytes = mb === 0 ? 0 : (mb || 64) * 1024 * 1024;
     }
     this._pump();
     this._emitState();

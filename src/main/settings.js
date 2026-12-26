@@ -5,10 +5,12 @@ const { app } = require('electron');
 const DEFAULT_SETTINGS = {
   clientId: '',
   clientSecret: '',
-  concurrency: 6,
+  concurrency: 8,
   downloadSegments: 4,
-  uploadChunkSizeMB: 16,
-  downloadDir: ''
+  uploadChunkSizeMB: 64,
+  downloadDir: '',
+  backgroundImagePath: '',
+  glassBlurEnabled: false
 };
 
 function getSettingsPath() {
@@ -34,10 +36,12 @@ function loadSettings() {
       clientSecret: parsed.clientSecret || defaults.clientSecret,
       concurrency: clampInt(parsed.concurrency ?? defaults.concurrency, 1, 32),
       downloadSegments: clampInt(parsed.downloadSegments ?? defaults.downloadSegments, 1, 16),
-      uploadChunkSizeMB: [8, 16, 32, 64].includes(Number(parsed.uploadChunkSizeMB))
+      uploadChunkSizeMB: [0, 8, 16, 32, 64, 128, 256].includes(Number(parsed.uploadChunkSizeMB))
         ? Number(parsed.uploadChunkSizeMB)
         : defaults.uploadChunkSizeMB,
-      downloadDir: parsed.downloadDir || defaults.downloadDir
+      downloadDir: parsed.downloadDir || defaults.downloadDir,
+      backgroundImagePath: typeof parsed.backgroundImagePath === 'string' ? parsed.backgroundImagePath : '',
+      glassBlurEnabled: parsed.glassBlurEnabled === true
     };
   } catch {
     return defaults;
@@ -52,8 +56,8 @@ function saveSettings(partial) {
   };
   next.concurrency = clampInt(next.concurrency, 1, 32);
   next.downloadSegments = clampInt(next.downloadSegments, 1, 16);
-  if (![8, 16, 32, 64].includes(Number(next.uploadChunkSizeMB))) {
-    next.uploadChunkSizeMB = 16;
+  if (![0, 8, 16, 32, 64, 128, 256].includes(Number(next.uploadChunkSizeMB))) {
+    next.uploadChunkSizeMB = 64;
   } else {
     next.uploadChunkSizeMB = Number(next.uploadChunkSizeMB);
   }
