@@ -2,11 +2,22 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, clipboard } = require('electron');
+const { pathToFileURL } = require('url');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, clipboard, protocol, net } = require('electron');
 const { loadSettings, saveSettings } = require('./settings');
 const { loginWithGoogle, getUserInfo, logout, isLoggedIn, getValidAccessToken } = require('./oauth');
-const { getAbout, listFiles, createFolder, renameFile, setFolderColor, trashFile, restoreFile, deletePermanentFile, emptyTrash, moveFile, getFileMeta, copyDriveFile, copyDriveFolderRecursive, shareAnyoneViewer, getFolderPreviewThumbnail, fetchThumbnailDataUrl } = require('./drive-api');
+const { getAbout, listFiles, createFolder, renameFile, setFolderColor, trashFile, restoreFile, deletePermanentFile, emptyTrash, moveFile, getFileMeta, copyDriveFile, copyDriveFolderRecursive, shareAnyoneViewer, getFolderPreviewThumbnail, fetchThumbnailDataUrl, FOLDER_MIME } = require('./drive-api');
 const { TransferManager } = require('./transfer-manager');
+const { parseLinkEntry } = require('./link-parser');
+const localFs = require('./local-fs');
+
+// Cho phép renderer tải tệp cục bộ (ảnh/video) làm thumbnail
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'localfile',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
+  }
+]);
 
 const thumbnailCache = new Map();
 const folderPreviewCache = new Map();
@@ -206,6 +217,18 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  protocol.handle('localfile', (request) => {
+    try {
+      const target = new URL(request.url).searchParams.get('path');
+      if (!target || !path.isAbsolute(target)) {
+        return new Response('Bad request', { status: 400 });
+      }
+      return net.fetch(pathToFileURL(target).toString());
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+
   createWindow();
   createTray();
 
@@ -362,6 +385,97 @@ ipcMain.handle('local:listUserFolders', async () => {
   return out;
 });
 
+// --- Local file browser IPC ---
+function sendLocalProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('local:progress', payload);
+  }
+}
+
+// Thumbnail cục bộ: dùng bộ sinh ảnh thu nhỏ của Windows/macOS (nhanh, không giải mã ảnh gốc)
+const localThumbCache = new Map();
+const LOCAL_THUMB_CACHE_LIMIT = 1500;
+
+ipcMain.handle('local:thumbnail', async (_event, { path: targetPath, size } = {}) => {
+  if (!targetPath || !path.isAbsolute(targetPath)) return null;
+  const px = Math.max(32, Math.min(256, Number(size) || 96));
+  const key = `${targetPath}|${px}`;
+  if (localThumbCache.has(key)) return localThumbCache.get(key);
+
+  let dataUrl = null;
+  try {
+    const img = await nativeImage.createThumbnailFromPath(targetPath, { width: px, height: px });
+    if (img && !img.isEmpty()) {
+      const scaled = img.getSize() && img.getSize().width > px ? img.resize({ width: px, quality: 'good' }) : img;
+      dataUrl = `data:image/jpeg;base64,${scaled.toJPEG(72).toString('base64')}`;
+    }
+  } catch {
+    dataUrl = null;
+  }
+
+  if (localThumbCache.size >= LOCAL_THUMB_CACHE_LIMIT) {
+    const oldest = localThumbCache.keys().next().value;
+    localThumbCache.delete(oldest);
+  }
+  localThumbCache.set(key, dataUrl);
+  return dataUrl;
+});
+
+ipcMain.handle('local:list', async (_event, dirPath) => localFs.listDir(dirPath));
+
+ipcMain.handle('local:stat', async (_event, targetPath) => localFs.statItem(targetPath));
+
+ipcMain.handle('local:parent', async (_event, targetPath) => localFs.parentPath(targetPath));
+
+ipcMain.handle('local:createFolder', async (_event, { parentPath, name }) =>
+  localFs.createFolder(parentPath, name)
+);
+
+ipcMain.handle('local:rename', async (_event, { targetPath, newName }) =>
+  localFs.renameItem(targetPath, newName)
+);
+
+ipcMain.handle('local:search', async (_event, { rootPath, query }) =>
+  localFs.searchItems(rootPath, query)
+);
+
+ipcMain.handle('local:copy', async (_event, { paths, destDir }) => {
+  sendLocalProgress({ action: 'copy', phase: 'start', done: 0 });
+  let done = 0;
+  const results = await localFs.copyItems(paths, destDir, ({ name }) => {
+    done++;
+    sendLocalProgress({ action: 'copy', phase: 'file', done, name });
+  });
+  sendLocalProgress({ action: 'copy', phase: 'done', done });
+  return results;
+});
+
+ipcMain.handle('local:move', async (_event, { paths, destDir }) => {
+  sendLocalProgress({ action: 'move', phase: 'start', done: 0 });
+  const results = await localFs.moveItems(paths, destDir);
+  sendLocalProgress({ action: 'move', phase: 'done', done: results.length });
+  return results;
+});
+
+ipcMain.handle('local:trash', async (_event, paths) => {
+  let trashed = 0;
+  const errors = [];
+  for (const targetPath of paths || []) {
+    try {
+      await shell.trashItem(targetPath);
+      trashed++;
+    } catch (err) {
+      errors.push(`${path.basename(targetPath)}: ${err.message}`);
+    }
+  }
+  return { trashed, errors };
+});
+
+ipcMain.handle('local:reveal', async (_event, targetPath) => {
+  shell.showItemInFolder(targetPath);
+  return true;
+});
+
 // --- Auth IPC ---
 ipcMain.handle('auth:status', async () => {
   if (!isLoggedIn()) return { loggedIn: false };
@@ -391,6 +505,86 @@ ipcMain.handle('auth:logout', () => {
 // --- Drive Browser IPC ---
 ipcMain.handle('drive:list', async (_event, params) => {
   return listFiles(params || {});
+});
+
+ipcMain.handle('drive:getFileMeta', async (_event, fileId) => {
+  return getFileMeta(fileId);
+});
+
+function sendDriveProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('drive:progress', payload);
+  }
+}
+
+ipcMain.handle('drive:copyItems', async (_event, { items, targetParentId }) => {
+  const dest = targetParentId || 'root';
+  const list = items || [];
+  const total = list.length;
+  let copiedCount = 0;
+  const errors = [];
+
+  sendDriveProgress({ phase: 'start', itemsDone: 0, itemsTotal: total, message: 'Bắt đầu sao chép...' });
+
+  for (const item of list) {
+    const isFolder = item.mimeType === FOLDER_MIME;
+    try {
+      if (isFolder) {
+        sendDriveProgress({
+          phase: 'copy',
+          itemsDone: copiedCount,
+          itemsTotal: total,
+          name: item.name,
+          fileCopied: 0,
+          fileTotal: 0,
+          message: `Đang sao chép thư mục "${item.name}"...`
+        });
+        await copyDriveFolderRecursive(item.id, dest, item.name, (p) => {
+          if (p.error) {
+            errors.push(`${p.name}: ${p.error}`);
+          }
+          sendDriveProgress({
+            phase: 'copy',
+            itemsDone: copiedCount,
+            itemsTotal: total,
+            name: p.name,
+            fileCopied: p.copied,
+            fileTotal: p.total,
+            error: p.error || null,
+            message: p.error
+              ? `Lỗi "${p.name}": ${p.error}`
+              : `Đang sao chép (${p.copied}/${p.total}): ${p.name}`
+          });
+        });
+      } else {
+        sendDriveProgress({
+          phase: 'copy',
+          itemsDone: copiedCount,
+          itemsTotal: total,
+          name: item.name,
+          fileCopied: 0,
+          fileTotal: 1,
+          message: `Đang sao chép: ${item.name}`
+        });
+        await copyDriveFile(item.id, dest, item.name);
+      }
+      copiedCount++;
+    } catch (err) {
+      errors.push(`${item.name}: ${err.message}`);
+    }
+  }
+
+  sendDriveProgress({ phase: 'done', itemsDone: copiedCount, itemsTotal: total, errors: [...errors] });
+  return { copiedCount, errors };
+});
+
+ipcMain.handle('drive:copyItem', async (_event, { fileId, targetParentId, isFolder, name }) => {
+  if (isFolder) {
+    const count = await copyDriveFolderRecursive(fileId, targetParentId || 'root', name);
+    return { count };
+  }
+  const file = await copyDriveFile(fileId, targetParentId || 'root', name);
+  return { count: 1, file };
 });
 
 ipcMain.handle('drive:createFolder', async (_event, { name, parentId }) => {
@@ -467,88 +661,180 @@ ipcMain.handle('drive:clearThumbnailCache', () => {
   return count;
 });
 
-function parseLinkEntry(raw) {
-  const line = (raw || '').trim();
-  if (!line) return null;
-  const patterns = [
-    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/,
-    /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]+)/,
-    /docs\.google\.com\/(?:document|spreadsheets|presentation|drawings)\/d\/([a-zA-Z0-9_-]+)/,
-    /[?&]id=([a-zA-Z0-9_-]+)/
-  ];
-  for (const re of patterns) {
-    const m = line.match(re);
-    if (m && m[1]) {
-      return { kind: 'drive', id: m[1], raw: line };
-    }
+function sendLinkProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('link:progress', payload);
   }
-  if (/^https?:\/\//i.test(line)) {
-    let name = 'downloaded_file';
-    try {
-      const u = new URL(line);
-      const base = path.basename(u.pathname);
-      if (base && base !== '/') name = decodeURIComponent(base);
-    } catch {}
-    return { kind: 'url', url: line, name };
-  }
-  return null;
 }
 
 ipcMain.handle('link:downloadToPc', async (_event, { links, targetLocalDir }) => {
   if (!transferManager) return { count: 0, errors: [] };
   const settings = loadSettings();
   const destDir = targetLocalDir || settings.downloadDir;
+  const list = links || [];
+  const total = list.length;
   let count = 0;
   const errors = [];
 
-  for (const raw of links || []) {
+  sendLinkProgress({ action: 'downloadToPc', phase: 'start', index: 0, total, count: 0, errors: [] });
+
+  for (let i = 0; i < total; i++) {
+    const raw = list[i];
+    const base = { action: 'downloadToPc', index: i + 1, total, count };
+
     const parsed = parseLinkEntry(raw);
-    if (!parsed) {
-      if (raw && raw.trim()) errors.push(`Link không hợp lệ: ${raw.trim()}`);
+    if (!parsed || parsed.kind === 'error') {
+      const message = parsed ? `${raw.trim()}: ${parsed.message}` : `Link không hợp lệ: ${raw.trim()}`;
+      if (raw && raw.trim()) errors.push(message);
+      sendLinkProgress({ ...base, phase: 'error', message, errors: [...errors] });
       continue;
     }
+
     try {
       if (parsed.kind === 'drive') {
+        if (!isLoggedIn()) {
+          errors.push(`${raw.trim()}: cần đăng nhập Google Drive để tải tệp này`);
+          sendLinkProgress({ ...base, phase: 'error', message: errors[errors.length - 1], errors: [...errors] });
+          continue;
+        }
+        sendLinkProgress({ ...base, phase: 'list', message: 'Đang lấy thông tin tệp/thư mục...' });
         const meta = await getFileMeta(parsed.id);
-        count += await transferManager.enqueueDriveItems([meta], destDir);
+        if (meta.mimeType === FOLDER_MIME) {
+          sendLinkProgress({ ...base, phase: 'list', message: `Đang quét thư mục "${meta.name}"...` });
+        }
+        const added = await transferManager.enqueueDriveItems([meta], destDir);
+        count += added;
+        sendLinkProgress({ ...base, count, phase: 'queued', message: `Đã thêm ${added} tệp "${meta.name}" vào hàng đợi` });
       } else {
         count += transferManager.enqueueDirectUrlDownload(parsed.url, parsed.name, destDir);
+        sendLinkProgress({ ...base, count, phase: 'queued', message: `Đã thêm "${parsed.name}" vào hàng đợi` });
       }
     } catch (err) {
-      errors.push(`${raw}: ${err.message}`);
+      errors.push(`${raw.trim()}: ${err.message}`);
+      sendLinkProgress({ ...base, phase: 'error', message: errors[errors.length - 1], errors: [...errors] });
     }
   }
+
+  sendLinkProgress({ action: 'downloadToPc', phase: 'done', index: total, total, count, errors: [...errors] });
   return { count, errors };
 });
 
 ipcMain.handle('link:saveToDrive', async (_event, { links, targetFolderId }) => {
   const destFolderId = targetFolderId && targetFolderId !== 'trash' ? targetFolderId : 'root';
+  const list = links || [];
+  const total = list.length;
   let copiedCount = 0;
   let queuedCount = 0;
   const errors = [];
 
-  for (const raw of links || []) {
+  sendLinkProgress({ action: 'saveToDrive', phase: 'start', index: 0, total, copied: 0, queued: 0, errors: [] });
+
+  for (let i = 0; i < total; i++) {
+    const raw = list[i];
+    const base = { action: 'saveToDrive', index: i + 1, total, copied: copiedCount, queued: queuedCount };
+
     const parsed = parseLinkEntry(raw);
-    if (!parsed) {
-      if (raw && raw.trim()) errors.push(`Link không hợp lệ: ${raw.trim()}`);
+    if (!parsed || parsed.kind === 'error') {
+      const message = parsed ? `${raw.trim()}: ${parsed.message}` : `Link không hợp lệ: ${raw.trim()}`;
+      if (raw && raw.trim()) errors.push(message);
+      sendLinkProgress({ ...base, phase: 'error', message, errors: [...errors] });
       continue;
     }
+
     try {
       if (parsed.kind === 'drive') {
+        sendLinkProgress({ ...base, phase: 'list', message: 'Đang lấy thông tin tệp/thư mục...' });
         const meta = await getFileMeta(parsed.id);
-        if (meta.mimeType === 'application/vnd.google-apps.folder') {
-          copiedCount += await copyDriveFolderRecursive(meta.id, destFolderId, meta.name);
+
+        if (meta.mimeType === FOLDER_MIME) {
+          const copiedBefore = copiedCount;
+          copiedCount += await copyDriveFolderRecursive(meta.id, destFolderId, meta.name, (p) => {
+            if (p.error) {
+              errors.push(`${p.name}: ${p.error}`);
+              sendLinkProgress({
+                action: 'saveToDrive',
+                phase: 'error',
+                index: i + 1,
+                total,
+                copied: copiedBefore + p.copied,
+                queued: queuedCount,
+                fileCopied: p.copied,
+                fileTotal: p.total,
+                name: p.name,
+                message: `Lỗi khi sao chép "${p.name}": ${p.error}`,
+                errors: [...errors]
+              });
+              return;
+            }
+            sendLinkProgress({
+              action: 'saveToDrive',
+              phase: 'copy',
+              index: i + 1,
+              total,
+              copied: copiedBefore + p.copied,
+              queued: queuedCount,
+              fileCopied: p.copied,
+              fileTotal: p.total,
+              name: p.name,
+              message: `Đang sao chép (${p.copied}/${p.total}): ${p.name}`,
+              errors: [...errors]
+            });
+          });
         } else {
+          sendLinkProgress({
+            ...base,
+            phase: 'copy',
+            copied: copiedCount,
+            fileCopied: 0,
+            fileTotal: 1,
+            name: meta.name,
+            message: `Đang sao chép trên server Google: ${meta.name}`
+          });
           await copyDriveFile(meta.id, destFolderId, meta.name);
           copiedCount++;
+          sendLinkProgress({
+            action: 'saveToDrive',
+            phase: 'copy',
+            index: i + 1,
+            total,
+            copied: copiedCount,
+            queued: queuedCount,
+            fileCopied: 1,
+            fileTotal: 1,
+            name: meta.name,
+            message: `Đã sao chép: ${meta.name}`,
+            errors: [...errors]
+          });
         }
       } else if (transferManager) {
         queuedCount += transferManager.enqueueUrlToDrive(parsed.url, parsed.name, destFolderId);
+        sendLinkProgress({
+          action: 'saveToDrive',
+          phase: 'queue',
+          index: i + 1,
+          total,
+          copied: copiedCount,
+          queued: queuedCount,
+          name: parsed.name,
+          message: `Đã thêm "${parsed.name}" vào hàng đợi (tải về rồi upload)`,
+          errors: [...errors]
+        });
       }
     } catch (err) {
-      errors.push(`${raw}: ${err.message}`);
+      errors.push(`${raw.trim()}: ${err.message}`);
+      sendLinkProgress({ ...base, copied: copiedCount, queued: queuedCount, phase: 'error', message: errors[errors.length - 1], errors: [...errors] });
     }
   }
+
+  sendLinkProgress({
+    action: 'saveToDrive',
+    phase: 'done',
+    index: total,
+    total,
+    copied: copiedCount,
+    queued: queuedCount,
+    errors: [...errors]
+  });
   return { copiedCount, queuedCount, errors };
 });
 
@@ -557,15 +843,23 @@ ipcMain.handle('transfer:getState', () => {
   return transferManager ? transferManager.getSnapshot() : { tasks: [], stats: {} };
 });
 
-ipcMain.handle('transfer:uploadPaths', async (_event, { paths, targetFolderId }) => {
+ipcMain.handle('transfer:uploadPaths', async (_event, { paths, targetFolderId, deleteLocal }) => {
   if (!transferManager) return 0;
-  return transferManager.enqueueLocalPaths(paths, targetFolderId || 'root');
+  return transferManager.enqueueLocalPaths(paths, targetFolderId || 'root', { deleteLocalOnSuccess: deleteLocal });
 });
 
 ipcMain.handle('transfer:downloadItems', async (_event, { items, targetLocalDir }) => {
   if (!transferManager) return 0;
   const settings = loadSettings();
   return transferManager.enqueueDriveItems(items, targetLocalDir || settings.downloadDir);
+});
+
+ipcMain.handle('transfer:pasteToLocal', async (_event, { items, targetLocalDir, trashSource }) => {
+  if (!transferManager) return 0;
+  const settings = loadSettings();
+  return transferManager.enqueueDriveItems(items, targetLocalDir || settings.downloadDir, {
+    trashSource: Boolean(trashSource)
+  });
 });
 
 ipcMain.handle('transfer:pause', (_event, id) => transferManager?.pauseTask(id));

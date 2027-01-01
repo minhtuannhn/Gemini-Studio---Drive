@@ -1001,24 +1001,66 @@ async function copyDriveFile(fileId, targetParentId = 'root', newName) {
   );
 }
 
-async function copyDriveFolderRecursive(folderId, targetParentId = 'root', folderName) {
-  const meta = folderName ? { name: folderName } : await getFileMeta(folderId);
-  const createdFolder = await createFolder(meta.name, targetParentId);
+/**
+ * Thu thập toàn bộ cây thư mục (cả thư mục rỗng và tệp) để copy có tiến trình chính xác.
+ */
+async function collectFolderContents(folderId, basePath = '') {
+  const files = [];
+  const dirs = [];
   let pageToken = '';
-  let copiedCount = 0;
 
   do {
     const res = await listFiles({ folderId, pageToken });
     for (const item of res.files || []) {
+      const relPath = basePath ? path.join(basePath, item.name) : item.name;
       if (item.mimeType === FOLDER_MIME) {
-        copiedCount += await copyDriveFolderRecursive(item.id, createdFolder.id, item.name);
+        dirs.push(relPath);
+        const sub = await collectFolderContents(item.id, relPath);
+        dirs.push(...sub.dirs);
+        files.push(...sub.files);
       } else {
-        await copyDriveFile(item.id, createdFolder.id, item.name);
-        copiedCount++;
+        files.push({ ...item, relativePath: relPath });
       }
     }
     pageToken = res.nextPageToken || '';
   } while (pageToken);
+
+  return { files, dirs };
+}
+
+async function copyDriveFolderRecursive(folderId, targetParentId = 'root', folderName, onProgress) {
+  const meta = folderName ? { name: folderName } : await getFileMeta(folderId);
+  const createdFolder = await createFolder(meta.name, targetParentId);
+
+  // Liệt kê trước để biết tổng số tệp -> báo tiến trình chính xác
+  const { files, dirs } = await collectFolderContents(folderId);
+  const folderCache = new Map();
+
+  // Tạo cây thư mục trước (giữ cả thư mục rỗng)
+  for (const dirPath of dirs) {
+    try {
+      await ensureFolderPath(dirPath, createdFolder.id, folderCache);
+    } catch {
+      // Lỗi tạo thư mục sẽ được báo lại khi copy tệp trong thư mục đó
+    }
+  }
+
+  const total = files.length;
+  let copiedCount = 0;
+
+  for (const item of files) {
+    const relDir = path.dirname(item.relativePath);
+    try {
+      const parentId = relDir && relDir !== '.' ? await ensureFolderPath(relDir, createdFolder.id, folderCache) : createdFolder.id;
+      await copyDriveFile(item.id, parentId, item.name);
+    } catch (err) {
+      if (!onProgress) throw err;
+      onProgress({ copied: copiedCount, total, name: item.relativePath, error: err.message });
+      continue;
+    }
+    copiedCount++;
+    if (onProgress) onProgress({ copied: copiedCount, total, name: item.relativePath });
+  }
 
   return copiedCount;
 }

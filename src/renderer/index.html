@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:* https: data:; media-src 'self' http://127.0.0.1:*;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:* https: data: localfile:; media-src 'self' http://127.0.0.1:* localfile:;" />
   <title>Gemini Studio - Drive</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -65,7 +65,12 @@
       <div class="sidebar-section">
         <div class="sidebar-title">
           <span>★ Yêu thích</span>
-          <span id="favCount" class="sidebar-badge">0</span>
+          <span class="sidebar-title-actions">
+            <span id="favCount" class="sidebar-badge">0</span>
+            <button id="favRefreshBtn" class="fav-refresh-btn" title="Làm mới danh sách yêu thích" aria-label="Làm mới danh sách yêu thích">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+          </span>
         </div>
         <div id="favoritesList" class="sidebar-fav-list">
           <div class="muted small" style="padding: 4px 8px;">Chuột phải để thêm</div>
@@ -151,6 +156,14 @@
         </div>
       </div>
 
+      <div id="driveProgress" class="drive-progress hidden">
+        <div class="drive-progress-row">
+          <span id="driveProgressText" class="muted small"></span>
+          <span id="driveProgressPct" class="muted small"></span>
+        </div>
+        <div class="ld-progress"><div id="driveProgressBar" class="ld-progress-fill"></div></div>
+      </div>
+
       <div class="table-wrap">
         <table id="fileTable" class="file-table">
           <thead>
@@ -211,8 +224,49 @@
               <button id="ldClearBtn" class="btn btn-ghost">Xóa ô nhập</button>
             </div>
 
+            <div id="ldProgressWrap" class="ld-progress hidden">
+              <div id="ldProgressBar" class="ld-progress-fill"></div>
+            </div>
+            <div id="ldProgressText" class="ld-progress-text hidden"></div>
             <div id="ldStatusBox" class="ld-status hidden"></div>
           </div>
+        </div>
+      </div>
+
+      <!-- Local File Browser (Máy tính của tôi) -->
+      <div id="localView" class="local-view hidden">
+        <div class="local-toolbar">
+          <div class="local-actions">
+            <button id="localNewFolderBtn" class="btn btn-secondary btn-xs" title="Tạo thư mục mới (Ctrl+Shift+N)">＋ Thư mục</button>
+            <button id="localPasteBtn" class="btn btn-secondary btn-xs" title="Dán (Ctrl+V)" disabled>📋 Dán</button>
+            <div class="view-toggle" role="group" aria-label="Chế độ hiển thị">
+              <button id="localViewListBtn" class="btn-toggle active" title="Danh sách">☰</button>
+              <button id="localViewGridBtn" class="btn-toggle" title="Lưới">⊞</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap local-table-wrap" id="localDropZone">
+          <table id="localTable" class="file-table">
+            <thead>
+              <tr>
+                <th class="col-check"><input type="checkbox" id="localSelectAll" /></th>
+                <th>Tên</th>
+                <th class="col-size">Kích thước</th>
+                <th class="col-date">Cập nhật</th>
+              </tr>
+            </thead>
+            <tbody id="localListBody">
+              <tr><td colspan="4" class="empty-state">Đang tải...</td></tr>
+            </tbody>
+          </table>
+          <div id="localGrid" class="file-grid hidden"></div>
+        </div>
+
+        <div class="local-status">
+          <span id="localStatusText">0 mục</span>
+          <span id="localClipboardText" class="muted small"></span>
+          <span id="localProgressText" class="muted small"></span>
         </div>
       </div>
     </section>
@@ -521,6 +575,12 @@
       <span id="ctxToggleFavText">Thêm vào yêu thích</span>
     </button>
     <div class="ctx-sep"></div>
+    <button id="ctxCopyBtn" class="ctx-item">
+      <span class="ctx-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      </span>
+      <span id="ctxCopyText">Sao chép (Ctrl+C)</span>
+    </button>
     <button id="ctxCutBtn" class="ctx-item">
       <span class="ctx-icon">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
@@ -561,6 +621,83 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
       </span>
       <span id="ctxPermanentDeleteText">Xóa vĩnh viễn</span>
+    </button>
+  </div>
+
+  <!-- Context menu cho mục sidebar Máy tính của tôi -->
+  <div id="localSidebarMenu" class="context-menu hidden">
+    <button class="ctx-item" data-local-sidebar="open">
+      <span class="ctx-icon">📂</span>
+      <span>Mở trong ứng dụng</span>
+    </button>
+    <button class="ctx-item" data-local-sidebar="explorer">
+      <span class="ctx-icon">🗔</span>
+      <span>Mở bằng Explorer</span>
+    </button>
+    <button class="ctx-item" data-local-sidebar="paste">
+      <span class="ctx-icon">📋</span>
+      <span>Dán vào đây</span>
+    </button>
+  </div>
+
+  <!-- Local file context menu -->
+  <div id="localContextMenu" class="context-menu hidden">
+    <button class="ctx-item" data-local-action="open">
+      <span class="ctx-icon">📂</span>
+      <span>Mở</span>
+    </button>
+    <button class="ctx-item" data-local-action="reveal">
+      <span class="ctx-icon">🗔</span>
+      <span>Mở trong Explorer</span>
+    </button>
+    <div class="ctx-sep" data-local-only-selection></div>
+    <button class="ctx-item ctx-primary" data-local-action="upload">
+      <span class="ctx-icon">☁️</span>
+      <span>Tải lên Google Drive</span>
+    </button>
+    <button class="ctx-item" data-local-action="moveToDrive">
+      <span class="ctx-icon">↗️</span>
+      <span>Chuyển lên Drive (xoá bản local)</span>
+    </button>
+    <div class="ctx-sep" data-local-only-selection></div>
+    <button class="ctx-item" data-local-action="copy">
+      <span class="ctx-icon">📄</span>
+      <span>Sao chép (Ctrl+C)</span>
+    </button>
+    <button class="ctx-item" data-local-action="cut">
+      <span class="ctx-icon">✂️</span>
+      <span>Cắt (Ctrl+X)</span>
+    </button>
+    <button class="ctx-item" data-local-action="paste">
+      <span class="ctx-icon">📋</span>
+      <span>Dán (Ctrl+V)</span>
+    </button>
+    <div class="ctx-sep" data-local-only-selection></div>
+    <button class="ctx-item" data-local-action="rename">
+      <span class="ctx-icon">✏️</span>
+      <span>Đổi tên (F2)</span>
+    </button>
+    <button class="ctx-item ctx-danger" data-local-action="delete">
+      <span class="ctx-icon">🗑️</span>
+      <span>Xoá vào Thùng rác (Delete)</span>
+    </button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-local-action="newFolder" data-local-background>
+      <span class="ctx-icon">📁</span>
+      <span>Tạo thư mục mới (Ctrl+Shift+N)</span>
+    </button>
+    <button class="ctx-item" data-local-action="refresh" data-local-background>
+      <span class="ctx-icon">⟳</span>
+      <span>Làm mới (F5)</span>
+    </button>
+    <button class="ctx-item" data-local-action="selectAll" data-local-background>
+      <span class="ctx-icon">☑</span>
+      <span>Chọn tất cả (Ctrl+A)</span>
+    </button>
+    <div class="ctx-sep" data-local-only-selection></div>
+    <button class="ctx-item" data-local-action="properties">
+      <span class="ctx-icon">ℹ️</span>
+      <span>Thuộc tính</span>
     </button>
   </div>
 
@@ -606,5 +743,6 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <script src="app.js"></script>
+  <script src="local-browser.js"></script>
 </body>
 </html>

@@ -37,6 +37,9 @@ const ldDownloadPcBtn = document.getElementById('ldDownloadPcBtn');
 const ldSaveDriveBtn = document.getElementById('ldSaveDriveBtn');
 const ldClearBtn = document.getElementById('ldClearBtn');
 const ldStatusBox = document.getElementById('ldStatusBox');
+const ldProgressWrap = document.getElementById('ldProgressWrap');
+const ldProgressBar = document.getElementById('ldProgressBar');
+const ldProgressText = document.getElementById('ldProgressText');
 const drivePickerModal = document.getElementById('drivePickerModal');
 const closeDrivePickerBtn = document.getElementById('closeDrivePickerBtn');
 const cancelDrivePickerBtn = document.getElementById('cancelDrivePickerBtn');
@@ -56,6 +59,7 @@ const authBtn = document.getElementById('authBtn');
 const themeSelect = document.getElementById('themeSelect');
 const toggleQueueBtn = document.getElementById('toggleQueueBtn');
 const queuePanelEl = document.querySelector('.queue-panel');
+const workspaceEl = document.querySelector('.workspace');
 const userChip = document.getElementById('userChip');
 const userEmail = document.getElementById('userEmail');
 const quotaText = document.getElementById('quotaText');
@@ -170,6 +174,12 @@ const colorFilterBar = document.getElementById('colorFilterBar');
 const ctxCutBtn = document.getElementById('ctxCutBtn');
 const ctxCutText = document.getElementById('ctxCutText');
 const ctxPasteBtn = document.getElementById('ctxPasteBtn');
+const ctxCopyBtn = document.getElementById('ctxCopyBtn');
+const ctxCopyText = document.getElementById('ctxCopyText');
+const driveProgress = document.getElementById('driveProgress');
+const driveProgressBar = document.getElementById('driveProgressBar');
+const driveProgressText = document.getElementById('driveProgressText');
+const driveProgressPct = document.getElementById('driveProgressPct');
 const ctxPasteText = document.getElementById('ctxPasteText');
 const ctxRenameBtn = document.getElementById('ctxRenameBtn');
 const ctxDeleteBtn = document.getElementById('ctxDeleteBtn');
@@ -179,6 +189,7 @@ const ctxPermanentDeleteBtn = document.getElementById('ctxPermanentDeleteBtn');
 const ctxPermanentDeleteText = document.getElementById('ctxPermanentDeleteText');
 const favoritesListEl = document.getElementById('favoritesList');
 const favCountEl = document.getElementById('favCount');
+const favRefreshBtn = document.getElementById('favRefreshBtn');
 
 let pendingActionFile = null;
 let pendingDeleteTargets = [];
@@ -275,9 +286,16 @@ function makeLocalPcRow(icon, label, metaText, path) {
     btn.appendChild(mt);
   }
   btn.addEventListener('click', () => {
+    if (window.openLocalBrowser) {
+      window.openLocalBrowser(path);
+      return;
+    }
     window.api.openPath(path).then((err) => {
       if (err) showToast('Không mở được: ' + err, 'error');
     });
+  });
+  btn.addEventListener('contextmenu', (e) => {
+    if (window.showLocalSidebarMenu) window.showLocalSidebarMenu(e, path);
   });
   return btn;
 }
@@ -670,7 +688,10 @@ authBtn.addEventListener('click', async () => {
 
 // --- Drive Browser ---
 function showExplorerView() {
+  document.querySelector('.addr-icon').textContent = '☁️';
+  searchInput.placeholder = '🔍 Tìm trên Drive...';
   linkDownloadView.classList.add('hidden');
+  document.getElementById('localView')?.classList.add('hidden');
   sideLinkDownloadBtn.classList.remove('active');
   folderHeroEl.classList.remove('hidden');
   sortBarEl.classList.remove('hidden');
@@ -681,6 +702,7 @@ function showLinkDownloadView() {
   folderHeroEl.classList.add('hidden');
   sortBarEl.classList.add('hidden');
   tableWrapEl.classList.add('hidden');
+  document.getElementById('localView')?.classList.add('hidden');
   linkDownloadView.classList.remove('hidden');
   sideMyDriveBtn.classList.remove('active');
   openTrashBtn.classList.remove('active');
@@ -786,29 +808,98 @@ confirmDrivePickerBtn.addEventListener('click', () => {
 
 sideLinkDownloadBtn.addEventListener('click', showLinkDownloadView);
 
+// --- Tiến trình xử lý link (phân tích / liệt kê / sao chép / xếp hàng) ---
+function resetLinkProgress() {
+  ldProgressWrap.classList.add('hidden');
+  ldProgressWrap.classList.remove('is-indeterminate');
+  ldProgressBar.style.width = '0%';
+  ldProgressText.classList.add('hidden');
+  ldProgressText.textContent = '';
+}
+
+/**
+ * percent: undefined = giữ nguyên thanh, null = chạy vô định, số = phần trăm cụ thể
+ */
+function setLinkProgress(percent, text) {
+  ldProgressWrap.classList.remove('hidden');
+  if (percent !== undefined) {
+    if (percent === null) {
+      ldProgressWrap.classList.add('is-indeterminate');
+    } else {
+      ldProgressWrap.classList.remove('is-indeterminate');
+      const clamped = Math.max(0, Math.min(100, percent));
+      ldProgressBar.style.width = `${clamped.toFixed(1)}%`;
+    }
+  }
+  if (text !== undefined) {
+    ldProgressText.classList.remove('hidden');
+    ldProgressText.textContent = text;
+  }
+}
+
+function handleLinkProgress(p) {
+  if (!p) return;
+  const total = p.total || 1;
+  const idx = p.index || 0;
+  const label = p.action === 'saveToDrive' ? 'Lưu vào Drive' : 'Tải về PC';
+
+  const lines = [];
+  lines.push(idx > 0 ? `${label} • liên kết ${Math.min(idx, total)}/${total}` : `${label} • ${total} liên kết`);
+  if (p.message) lines.push(p.message);
+  if (p.errors?.length) lines.push(`⚠ ${p.errors.length} lỗi`);
+  const text = lines.join('\n');
+
+  let percent;
+  if (p.phase === 'start') {
+    percent = 0;
+  } else if (p.phase === 'done') {
+    percent = 100;
+  } else if (p.phase === 'copy' && p.fileTotal > 0) {
+    percent = ((Math.max(idx - 1, 0) + (p.fileCopied || 0) / p.fileTotal) / total) * 100;
+  } else if (p.phase === 'queued' || p.phase === 'queue') {
+    percent = (Math.min(idx, total) / total) * 100;
+  } else if (p.phase === 'error') {
+    percent = undefined; // giữ nguyên thanh khi báo lỗi
+  } else {
+    percent = null; // đang liệt kê / chưa xác định
+  }
+
+  setLinkProgress(percent, text);
+}
+
+window.api.onLinkProgress(handleLinkProgress);
+
 ldClearBtn.addEventListener('click', () => {
   linkInputArea.value = '';
   ldStatusBox.classList.add('hidden');
+  resetLinkProgress();
   linkInputArea.focus();
 });
 
 ldDownloadPcBtn.addEventListener('click', async () => {
-  if (!state.loggedIn) return showToast('Vui lòng đăng nhập Google Drive trước.', 'error');
+  // Link ngoài Google Drive (host bất kỳ) tải được mà không cần đăng nhập;
+  // link Drive sẽ được main process báo lỗi rõ ràng nếu chưa đăng nhập.
   const links = linkInputArea.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (!links.length) return showToast('Vui lòng dán ít nhất 1 liên kết.', 'error');
 
   try {
     ldDownloadPcBtn.disabled = true;
     ldSaveDriveBtn.disabled = true;
-    ldStatusBox.classList.remove('hidden');
-    ldStatusBox.textContent = 'Đang phân tích liên kết và thêm vào hàng đợi tải về PC...';
+    ldStatusBox.classList.add('hidden');
+    ldStatusBox.textContent = '';
+    resetLinkProgress();
+    setLinkProgress(0, `Tải về PC • ${links.length} liên kết\nĐang phân tích liên kết...`);
     const res = await window.api.downloadFromLinksToPc(links, state.linkPcDir || state.settings?.downloadDir);
     const msgs = [];
     if (res.count > 0) msgs.push(`✓ Đã thêm ${res.count} tệp vào hàng đợi tải về PC.`);
     if (res.errors?.length) msgs.push(`⚠ Lỗi:\n${res.errors.join('\n')}`);
+    setLinkProgress(100, `Tải về PC • hoàn tất\n${res.count || 0} tệp trong hàng đợi${res.errors?.length ? ` • ⚠ ${res.errors.length} lỗi` : ''}`);
+    ldStatusBox.classList.remove('hidden');
     ldStatusBox.textContent = msgs.join('\n\n') || 'Không có tệp nào được thêm.';
     if (res.count > 0) showToast(`Đã thêm ${res.count} tệp vào hàng đợi tải về PC.`, 'success');
   } catch (err) {
+    setLinkProgress(undefined, `Tải về PC • lỗi\n${err.message}`);
+    ldStatusBox.classList.remove('hidden');
     ldStatusBox.textContent = `Lỗi: ${err.message}`;
     showToast(err.message, 'error');
   } finally {
@@ -826,8 +917,10 @@ ldSaveDriveBtn.addEventListener('click', async () => {
   try {
     ldDownloadPcBtn.disabled = true;
     ldSaveDriveBtn.disabled = true;
-    ldStatusBox.classList.remove('hidden');
-    ldStatusBox.textContent = 'Đang lưu liên kết vào Google Drive...';
+    ldStatusBox.classList.add('hidden');
+    ldStatusBox.textContent = '';
+    resetLinkProgress();
+    setLinkProgress(0, `Lưu vào Drive • ${links.length} liên kết\nĐang phân tích liên kết...`);
     const res = await window.api.saveLinksToDrive(links, targetFolderId);
     const msgs = [];
     if (res.copiedCount > 0) {
@@ -838,11 +931,18 @@ ldSaveDriveBtn.addEventListener('click', async () => {
       msgs.push(`✓ Đã thêm ${res.queuedCount} liên kết tải và upload vào Google Drive.`);
     }
     if (res.errors?.length) msgs.push(`⚠ Lỗi:\n${res.errors.join('\n')}`);
+    setLinkProgress(
+      100,
+      `Lưu vào Drive • hoàn tất\n${res.copiedCount || 0} tệp sao chép trên server • ${res.queuedCount || 0} tệp qua hàng đợi${res.errors?.length ? ` • ⚠ ${res.errors.length} lỗi` : ''}`
+    );
+    ldStatusBox.classList.remove('hidden');
     ldStatusBox.textContent = msgs.join('\n\n') || 'Không có tệp nào được lưu.';
     if (res.copiedCount > 0 || res.queuedCount > 0) {
       showToast('Đã xử lý lưu liên kết vào Google Drive.', 'success');
     }
   } catch (err) {
+    setLinkProgress(undefined, `Lưu vào Drive • lỗi\n${err.message}`);
+    ldStatusBox.classList.remove('hidden');
     ldStatusBox.textContent = `Lỗi: ${err.message}`;
     showToast(err.message, 'error');
   } finally {
@@ -979,6 +1079,10 @@ function renderColorFilterBar() {
 }
 
 function renderBreadcrumbs() {
+  if (window.localNavActive && window.localNavActive()) {
+    window.renderLocalBreadcrumbs();
+    return;
+  }
   pushNavHistory();
   updateNavButtons();
   const isTrash = currentFolderId() === 'trash';
@@ -1393,7 +1497,10 @@ downloadSelectedBtn?.addEventListener('click', () => {
   if (items.length) startDownload(items);
 });
 
-refreshBtn.addEventListener('click', loadDriveFiles);
+refreshBtn.addEventListener('click', () => {
+  if (window.localNavActive && window.localNavActive()) return window.localNav('refresh');
+  loadDriveFiles();
+});
 
 multiSelectBtn.addEventListener('click', () => {
   state.multiSelectMode = !state.multiSelectMode;
@@ -1496,6 +1603,7 @@ document.querySelectorAll('#sortPills .sort-pill').forEach((btn) => {
 });
 
 navBackBtn.addEventListener('click', () => {
+  if (window.localNavActive && window.localNavActive()) return window.localNav('back');
   if (navHistoryIdx > 0) {
     navHistoryIdx--;
     state.breadcrumbs = navHistory[navHistoryIdx].map((b) => ({ ...b }));
@@ -1506,6 +1614,7 @@ navBackBtn.addEventListener('click', () => {
 });
 
 navForwardBtn.addEventListener('click', () => {
+  if (window.localNavActive && window.localNavActive()) return window.localNav('forward');
   if (navHistoryIdx < navHistory.length - 1) {
     navHistoryIdx++;
     state.breadcrumbs = navHistory[navHistoryIdx].map((b) => ({ ...b }));
@@ -1516,6 +1625,7 @@ navForwardBtn.addEventListener('click', () => {
 });
 
 navUpBtn.addEventListener('click', () => {
+  if (window.localNavActive && window.localNavActive()) return window.localNav('up');
   if (state.breadcrumbs.length > 1) {
     state.breadcrumbs.pop();
     state.searchQuery = '';
@@ -1576,7 +1686,10 @@ function renderContextColorPalette(file) {
 // --- Context Menu ---
 function openContextMenu(x, y, file) {
   contextTargetFile = file;
-  const hasPaste = Boolean(state.clipboard && state.clipboard.items.length);
+  const localClip = state.localClipboard && state.localClipboard.items
+    ? state.localClipboard
+    : null;
+  const hasPaste = Boolean((state.clipboard && state.clipboard.items.length) || localClip);
 
   if (!file) {
     if (!state.loggedIn) return;
@@ -1590,6 +1703,7 @@ function openContextMenu(x, y, file) {
     ctxDownloadBtn.classList.add('hidden');
     ctxToggleFavBtn.classList.add('hidden');
     ctxColorSection.classList.add('hidden');
+    ctxCopyBtn.classList.add('hidden');
     ctxCutBtn.classList.add('hidden');
     ctxRenameBtn.classList.add('hidden');
     ctxDeleteBtn.classList.add('hidden');
@@ -1597,7 +1711,9 @@ function openContextMenu(x, y, file) {
     ctxPermanentDeleteBtn.classList.add('hidden');
     ctxPasteBtn.classList.toggle('hidden', !hasPaste);
     if (hasPaste) {
-      ctxPasteText.textContent = `Dán ${state.clipboard.items.length} mục vào đây (Ctrl+V)`;
+      ctxPasteText.textContent = localClip
+        ? `${localClip.mode === 'cut' ? 'Chuyển' : 'Tải'} ${localClip.items.length} mục từ máy tính lên đây (Ctrl+V)`
+        : `Dán ${state.clipboard.items.length} mục vào đây (Ctrl+V)`;
     }
   } else if (currentFolderId() === 'trash') {
     const multiSelected = state.selectedIds.size > 1 && state.selectedIds.has(file.id);
@@ -1608,6 +1724,7 @@ function openContextMenu(x, y, file) {
     ctxDownloadBtn.classList.add('hidden');
     ctxToggleFavBtn.classList.add('hidden');
     ctxColorSection.classList.add('hidden');
+    ctxCopyBtn.classList.add('hidden');
     ctxCutBtn.classList.add('hidden');
     ctxPasteBtn.classList.add('hidden');
     ctxRenameBtn.classList.add('hidden');
@@ -1626,6 +1743,7 @@ function openContextMenu(x, y, file) {
     ctxShareLinkBtn.classList.remove('hidden');
     ctxDownloadBtn.classList.remove('hidden');
     ctxToggleFavBtn.classList.remove('hidden');
+    ctxCopyBtn.classList.remove('hidden');
     ctxCutBtn.classList.remove('hidden');
     ctxRenameBtn.classList.remove('hidden');
     ctxDeleteBtn.classList.remove('hidden');
@@ -1639,12 +1757,17 @@ function openContextMenu(x, y, file) {
     const isFav = state.favorites.some((fav) => fav.id === file.id);
     ctxToggleFavText.textContent = isFav ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích';
     renderContextColorPalette(file);
+    ctxCopyText.textContent = multiSelected
+      ? `Sao chép (${state.selectedIds.size} mục)`
+      : 'Sao chép (Ctrl+C)';
     ctxCutText.textContent = multiSelected
       ? `Cắt (${state.selectedIds.size} mục)`
       : 'Cắt (Ctrl+X)';
     ctxPasteBtn.classList.toggle('hidden', !hasPaste);
     if (hasPaste) {
-      ctxPasteText.textContent = `Dán ${state.clipboard.items.length} mục vào đây (Ctrl+V)`;
+      ctxPasteText.textContent = localClip
+        ? `${localClip.mode === 'cut' ? 'Chuyển' : 'Tải'} ${localClip.items.length} mục từ máy tính lên đây (Ctrl+V)`
+        : `Dán ${state.clipboard.items.length} mục vào đây (Ctrl+V)`;
     }
     ctxDeleteText.textContent = multiSelected
       ? `Xóa (${state.selectedIds.size} mục đã chọn)`
@@ -1673,31 +1796,114 @@ function getSelectedItemsOrTarget(targetFile) {
 
 function cutItems(items) {
   if (!items.length) return;
+  state.localClipboard = null; // clipboard Drive thay thế clipboard máy tính
   state.clipboard = { mode: 'cut', items };
   showToast(`Đã cắt ${items.length} mục. Vào thư mục đích và bấm Ctrl+V (hoặc Chuột phải → Dán).`, 'info');
   renderFileList();
 }
 
+function copyDriveItems(items) {
+  if (!items.length) return;
+  state.localClipboard = null;
+  state.clipboard = { mode: 'copy', items };
+  showToast(`Đã sao chép ${items.length} mục. Vào thư mục đích và bấm Ctrl+V (hoặc Chuột phải → Dán).`, 'info');
+  renderFileList();
+}
+
+function showDriveProgress(percent, text) {
+  if (!driveProgress) return;
+  driveProgress.classList.remove('hidden');
+  if (text !== undefined) driveProgressText.textContent = text || '';
+  const track = driveProgressBar.parentElement;
+  if (percent === undefined) return;
+  if (percent === null) {
+    track.classList.add('is-indeterminate');
+    driveProgressPct.textContent = '';
+    return;
+  }
+  const clamped = Math.max(0, Math.min(100, percent));
+  track.classList.remove('is-indeterminate');
+  driveProgressBar.style.width = `${clamped.toFixed(1)}%`;
+  driveProgressPct.textContent = `${Math.round(clamped)}%`;
+}
+
+window.api.onDriveProgress((p) => {
+  if (!p) return;
+  const total = p.itemsTotal || 1;
+  let percent = null;
+  if (p.phase === 'start') {
+    percent = 0;
+  } else if (p.phase === 'done') {
+    percent = 100;
+  } else if (p.fileTotal > 0) {
+    percent = (((p.itemsDone || 0) + (p.fileCopied || 0) / p.fileTotal) / total) * 100;
+  }
+  const errSuffix = p.errors && p.errors.length ? ` • ⚠ ${p.errors.length} lỗi` : '';
+  showDriveProgress(percent, `${p.message || 'Đang sao chép...'}${errSuffix}`);
+  if (p.phase === 'done') {
+    setTimeout(() => driveProgress.classList.add('hidden'), 2500);
+  }
+});
+
 async function pasteItems() {
-  if (!state.clipboard || !state.clipboard.items.length) return;
   if (!state.loggedIn) return;
   const targetParentId = currentFolderId();
-  const itemsToMove = state.clipboard.items.filter((it) => it.id !== targetParentId);
-  if (!itemsToMove.length) {
-    return showToast('Không thể di chuyển thư mục vào chính nó.', 'error');
+  if (targetParentId === 'trash') return showToast('Không thể dán vào Thùng rác.', 'error');
+
+  // A) Clipboard đến từ Máy tính -> upload lên Drive (cut thì xoá bản local sau khi xong)
+  const localClip = state.localClipboard;
+  if (localClip && localClip.items.length) {
+    const paths = localClip.items.map((it) => it.path);
+    const isCut = localClip.mode === 'cut';
+    try {
+      const count = await window.api.uploadPaths(paths, targetParentId, isCut);
+      state.localClipboard = null;
+      if (typeof window.refreshLocalClipboardUI === 'function') window.refreshLocalClipboardUI();
+      showToast(
+        isCut
+          ? `Đang chuyển ${count} tệp lên "${currentFolder().name}" — tệp local sẽ bị xoá sau khi upload xong.`
+          : `Đã thêm ${count} tệp vào hàng đợi upload lên "${currentFolder().name}".`,
+        'success'
+      );
+      if (isCut && typeof window.watchLocalMove === 'function') window.watchLocalMove();
+    } catch (err) {
+      showToast(`Lỗi upload: ${err.message}`, 'error');
+    }
+    return;
   }
+
+  // B) Clipboard Drive (copy/cut)
+  if (!state.clipboard || !state.clipboard.items.length) return;
+  const items = state.clipboard.items.filter((it) => it.id !== targetParentId);
+  if (!items.length) {
+    return showToast('Không thể dán thư mục vào chính nó.', 'error');
+  }
+
+  const isCopy = state.clipboard.mode === 'copy';
   try {
-    showToast(`Đang di chuyển ${itemsToMove.length} mục...`, 'info');
-    await Promise.all(
-      itemsToMove.map((it) => window.api.moveFile(it.id, targetParentId, it.parents))
-    );
-    state.clipboard = null;
-    state.selectedIds.clear();
-    updateDownloadBtn();
-    showToast(`Đã di chuyển ${itemsToMove.length} mục vào "${currentFolder().name}".`, 'success');
+    showToast(`Đang ${isCopy ? 'sao chép' : 'di chuyển'} ${items.length} mục...`, 'info');
+    if (isCopy) {
+      showDriveProgress(0, `Đang sao chép ${items.length} mục vào "${currentFolder().name}"...`);
+      const res = await window.api.copyDriveItems(items, targetParentId);
+      state.clipboard = null;
+      state.selectedIds.clear();
+      updateDownloadBtn();
+      if (res.errors && res.errors.length) {
+        showToast(`Đã sao chép ${res.copiedCount}/${items.length} mục. Lỗi: ${res.errors.join('; ')}`, 'error');
+      } else {
+        showToast(`Đã sao chép ${res.copiedCount} mục vào "${currentFolder().name}".`, 'success');
+      }
+    } else {
+      await Promise.all(items.map((it) => window.api.moveFile(it.id, targetParentId, it.parents)));
+      state.clipboard = null;
+      state.selectedIds.clear();
+      updateDownloadBtn();
+      showToast(`Đã di chuyển ${items.length} mục vào "${currentFolder().name}".`, 'success');
+    }
     loadDriveFiles();
   } catch (err) {
-    showToast(`Lỗi di chuyển: ${err.message}`, 'error');
+    showDriveProgress(null, `Lỗi sao chép: ${err.message}`);
+    showToast(`Lỗi ${isCopy ? 'sao chép' : 'di chuyển'}: ${err.message}`, 'error');
   }
 }
 
@@ -1743,6 +1949,8 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (isEditingText || !state.loggedIn) return;
+  // Đang duyệt máy tính thì nhường phím tắt cho trình duyệt tệp
+  if (window.localNavActive && window.localNavActive()) return;
   const isMod = e.ctrlKey || e.metaKey;
 
   if (isMod && e.key.toLowerCase() === 'a') {
@@ -1752,6 +1960,15 @@ window.addEventListener('keydown', (e) => {
     visible.forEach((f) => state.selectedIds.add(f.id));
     updateDownloadBtn();
     renderFileList();
+    return;
+  }
+
+  if (isMod && e.key.toLowerCase() === 'c') {
+    const items = getSelectedItemsOrTarget(null);
+    if (items.length) {
+      e.preventDefault();
+      copyDriveItems(items);
+    }
     return;
   }
 
@@ -1765,7 +1982,7 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (isMod && e.key.toLowerCase() === 'v') {
-    if (state.clipboard?.items?.length) {
+    if (state.clipboard?.items?.length || state.localClipboard?.items?.length) {
       e.preventDefault();
       pasteItems();
     }
@@ -1877,6 +2094,13 @@ ctxShareLinkBtn.addEventListener('click', async () => {
   } catch (err) {
     showToast(`Lỗi chia sẻ: ${err.message}`, 'error');
   }
+});
+
+ctxCopyBtn.addEventListener('click', () => {
+  if (!contextTargetFile) return;
+  const items = getSelectedItemsOrTarget(contextTargetFile);
+  closeContextMenu();
+  copyDriveItems(items);
 });
 
 ctxCutBtn.addEventListener('click', () => {
@@ -2122,8 +2346,99 @@ function renderFavorites() {
   }
 }
 
+function saveFavoritesToStorage() {
+  localStorage.setItem('gdrive_favorites', JSON.stringify(state.favorites));
+}
+
+function readFavoritesFromStorage() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('gdrive_favorites') || '[]');
+    return Array.isArray(parsed) ? parsed.filter((f) => f && typeof f.id === 'string') : [];
+  } catch {
+    return null;
+  }
+}
+
+let favRefreshInFlight = false;
+
+/**
+ * Làm mới danh sách yêu thích:
+ * - đọc lại từ localStorage (đồng bộ với cửa sổ khác / dữ liệu cũ)
+ * - nếu đã đăng nhập: lấy lại tên + loại tệp từ Drive, loại bỏ mục đã xoá hoặc mất quyền
+ */
+async function refreshFavorites({ silent = false } = {}) {
+  if (favRefreshInFlight) return;
+  favRefreshInFlight = true;
+  favRefreshBtn.classList.add('spinning');
+  favRefreshBtn.disabled = true;
+
+  try {
+    const stored = readFavoritesFromStorage();
+    if (stored) state.favorites = stored;
+
+    let renamed = 0;
+    let removed = 0;
+
+    if (state.loggedIn && state.favorites.length) {
+      const results = await Promise.all(
+        state.favorites.map(async (fav) => {
+          try {
+            const meta = await window.api.getFileMeta(fav.id);
+            return { fav, meta };
+          } catch (err) {
+            return { fav, error: err };
+          }
+        })
+      );
+
+      const next = [];
+      for (const { fav, meta, error } of results) {
+        if (error) {
+          const msg = String(error?.message || error || '');
+          // Chỉ loại bỏ khi chắc chắn không còn truy cập được; lỗi mạng thì giữ nguyên
+          if (/not found|permission|40[34]/i.test(msg)) {
+            removed++;
+            continue;
+          }
+          next.push(fav);
+          continue;
+        }
+        if (meta.name !== fav.name || meta.mimeType !== fav.mimeType) renamed++;
+        next.push({
+          ...fav,
+          name: meta.name,
+          mimeType: meta.mimeType,
+          size: meta.size ?? fav.size
+        });
+      }
+      state.favorites = next;
+    }
+
+    saveFavoritesToStorage();
+    renderFavorites();
+
+    if (!silent) {
+      const parts = [];
+      if (renamed) parts.push(`${renamed} mục đã đổi tên/loại`);
+      if (removed) parts.push(`${removed} mục không còn truy cập được`);
+      const summary = parts.length ? ` — ${parts.join(', ')}` : '';
+      showToast(`Đã làm mới ${state.favorites.length} mục yêu thích${summary}.`, removed ? 'error' : 'success');
+    }
+  } finally {
+    favRefreshInFlight = false;
+    favRefreshBtn.classList.remove('spinning');
+    favRefreshBtn.disabled = false;
+  }
+}
+
+favRefreshBtn?.addEventListener('click', () => refreshFavorites());
+
 let searchTimer = null;
 searchInput.addEventListener('input', () => {
+  if (window.localNavActive && window.localNavActive()) {
+    if (window.localSearchInput) window.localSearchInput(searchInput.value.trim());
+    return;
+  }
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     state.searchQuery = searchInput.value.trim();

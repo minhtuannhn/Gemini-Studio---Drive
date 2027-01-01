@@ -10,7 +10,8 @@ const {
   ensureFolderPath,
   listFolderRecursive,
   uploadFileResumable,
-  downloadFile
+  downloadFile,
+  trashFile
 } = require('./drive-api');
 const { loadSettings } = require('./settings');
 
@@ -35,6 +36,32 @@ async function walkLocalDir(dirPath, baseFolderName) {
   return results;
 }
 
+function parseContentDispositionName(header) {
+  if (!header) return '';
+  const star = /filename\*\s*=\s*(?:[\w-]+'')?([^;]+)/i.exec(header);
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(header);
+  const raw = ((star && star[1]) || (plain && plain[1]) || '').trim();
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function resolveServerFileName(destPath, header) {
+  const serverName = path.basename(parseContentDispositionName(header).trim());
+  if (!serverName || serverName === '.' || serverName === '..' || /[\\/:*?"<>|\r\n]/.test(serverName)) {
+    return destPath;
+  }
+  const current = path.basename(destPath);
+  if (serverName === current) return destPath;
+  // Chỉ đổi sang tên server khi tên hiện tại thiếu phần mở rộng (link không có đuôi file)
+  if (path.extname(current).length > 1) return destPath;
+  if (path.extname(serverName).length <= 1) return destPath;
+  return path.join(path.dirname(destPath), serverName);
+}
+
 function downloadHttpUrl({ url, destPath, onProgress, signal, redirects = 0 }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('ABORTED'));
@@ -45,6 +72,9 @@ function downloadHttpUrl({ url, destPath, onProgress, signal, redirects = 0 }) {
       u = new URL(url);
     } catch {
       return reject(new Error('URL không hợp lệ'));
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      return reject(new Error('Chỉ hỗ trợ liên kết http/https'));
     }
 
     const client = u.protocol === 'https:' ? https : http;
@@ -68,8 +98,9 @@ function downloadHttpUrl({ url, destPath, onProgress, signal, redirects = 0 }) {
         }
 
         fs.mkdirSync(path.dirname(destPath), { recursive: true });
+        const finalPath = resolveServerFileName(destPath, res.headers['content-disposition']);
         const total = Number(res.headers['content-length']) || 0;
-        const out = fs.createWriteStream(destPath, { highWaterMark: 512 * 1024 });
+        const out = fs.createWriteStream(finalPath, { highWaterMark: 512 * 1024 });
         let downloaded = 0;
 
         const onAbort = () => {
@@ -89,7 +120,7 @@ function downloadHttpUrl({ url, destPath, onProgress, signal, redirects = 0 }) {
         });
         res.on('end', () => {
           if (signal) signal.removeEventListener('abort', onAbort);
-          out.end(() => resolve({ destPath, totalSize: total || downloaded }));
+          out.end(() => resolve({ destPath: finalPath, totalSize: total || downloaded }));
         });
         res.on('error', (err) => {
           if (signal) signal.removeEventListener('abort', onAbort);
@@ -116,6 +147,7 @@ class TransferManager extends EventEmitter {
     this.activeIds = new Set();
     this.controllers = new Map(); // id -> AbortController
     this.folderCache = new Map(); // cached Drive folder path promises
+    this.pendingTrash = new Map(); // driveItemId -> { left, failed } (dán "cut" từ Drive về máy)
     this.pausedAll = false;
 
     const settings = loadSettings();
@@ -167,8 +199,9 @@ class TransferManager extends EventEmitter {
     return task;
   }
 
-  async enqueueLocalPaths(localPaths, targetDriveFolderId = 'root') {
+  async enqueueLocalPaths(localPaths, targetDriveFolderId = 'root', options = {}) {
     const added = [];
+    const deleteLocalOnSuccess = Boolean(options.deleteLocalOnSuccess);
     for (const p of localPaths) {
       try {
         const stat = await fs.promises.stat(p);
@@ -184,7 +217,8 @@ class TransferManager extends EventEmitter {
                 localPath: f.localPath,
                 relativeDir: f.relativeDir,
                 targetParentId: targetDriveFolderId,
-                totalBytes: f.size
+                totalBytes: f.size,
+                deleteLocalOnSuccess
               })
             );
           }
@@ -198,7 +232,8 @@ class TransferManager extends EventEmitter {
               localPath: p,
               relativeDir: '',
               targetParentId: targetDriveFolderId,
-              totalBytes: stat.size
+              totalBytes: stat.size,
+              deleteLocalOnSuccess
             })
           );
         }
@@ -211,14 +246,26 @@ class TransferManager extends EventEmitter {
     return added.length;
   }
 
-  async enqueueDriveItems(items, targetLocalDir) {
+  async enqueueDriveItems(items, targetLocalDir, options = {}) {
     const added = [];
+    const trashSource = Boolean(options.trashSource);
+
     for (const item of items) {
+      // Lối tắt Drive không có nội dung để tải
+      if (item.mimeType === 'application/vnd.google-apps.shortcut') {
+        this.emit('notice', {
+          level: 'error',
+          message: `Bỏ qua "${item.name}": lối tắt (shortcut) trên Drive không tải trực tiếp được.`
+        });
+        continue;
+      }
+
+      const created = [];
       if (item.mimeType === FOLDER_MIME) {
         const files = await listFolderRecursive(item.id, item.name);
         for (const f of files) {
           const destPath = path.join(targetLocalDir, f.relativePath);
-          added.push(
+          created.push(
             this._createTask({
               type: 'download',
               name: f.name,
@@ -226,13 +273,14 @@ class TransferManager extends EventEmitter {
               fileId: f.id,
               mimeType: f.mimeType,
               destPath,
-              totalBytes: Number(f.size) || 0
+              totalBytes: Number(f.size) || 0,
+              trashDriveSourceId: trashSource ? item.id : null
             })
           );
         }
       } else {
         const destPath = path.join(targetLocalDir, item.name);
-        added.push(
+        created.push(
           this._createTask({
             type: 'download',
             name: item.name,
@@ -240,10 +288,18 @@ class TransferManager extends EventEmitter {
             fileId: item.id,
             mimeType: item.mimeType,
             destPath,
-            totalBytes: Number(item.size) || 0
+            totalBytes: Number(item.size) || 0,
+            trashDriveSourceId: trashSource ? item.id : null
           })
         );
       }
+
+      if (trashSource && created.length) {
+        const current = this.pendingTrash.get(item.id) || { left: 0, failed: 0 };
+        current.left += created.length;
+        this.pendingTrash.set(item.id, current);
+      }
+      added.push(...created);
     }
     this._pump();
     this._emitState();
@@ -308,22 +364,27 @@ class TransferManager extends EventEmitter {
 
     try {
       if (task.subtype === 'url-to-drive') {
-        const tmpFile = path.join(os.tmpdir(), `gdrive_url_${task.id}_${task.name}`);
+        let tmpDir = '';
         try {
+          tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `gdrive_url_${task.id}_`));
+          const tmpBase = path.join(tmpDir, path.basename(task.name || '') || 'download');
           const dlRes = await downloadHttpUrl({
             url: task.url,
-            destPath: tmpFile,
+            destPath: tmpBase,
             signal: controller.signal,
             onProgress: (downloaded, total) => {
               task.transferredBytes = Math.round(downloaded * 0.5);
               if (total > 0) task.totalBytes = total;
             }
           });
+          // Server có thể trả tên tệp khác (Content-Disposition) — dùng tên thật để upload
+          const tmpFile = dlRes.destPath || tmpBase;
+          const uploadName = path.basename(tmpFile);
           const fileSize = dlRes.totalSize || (await fs.promises.stat(tmpFile)).size;
           task.totalBytes = fileSize;
           await uploadFileResumable({
             filePath: tmpFile,
-            fileName: task.name,
+            fileName: uploadName,
             parentId: task.targetParentId,
             fileSize,
             chunkSizeBytes: this.uploadChunkSizeBytes,
@@ -334,10 +395,10 @@ class TransferManager extends EventEmitter {
             }
           });
         } finally {
-          fs.unlink(tmpFile, () => {});
+          if (tmpDir) fs.rm(tmpDir, { recursive: true, force: true }, () => {});
         }
       } else if (task.subtype === 'url-download') {
-        await downloadHttpUrl({
+        const dlRes = await downloadHttpUrl({
           url: task.url,
           destPath: task.destPath,
           signal: controller.signal,
@@ -346,6 +407,11 @@ class TransferManager extends EventEmitter {
             if (total > 0) task.totalBytes = total;
           }
         });
+        if (dlRes?.destPath && dlRes.destPath !== task.destPath) {
+          task.destPath = dlRes.destPath;
+          task.name = path.basename(dlRes.destPath);
+          task.relativePath = task.name;
+        }
       } else if (task.type === 'upload') {
         const parentId = task.relativeDir
           ? await ensureFolderPath(task.relativeDir, task.targetParentId, this.folderCache)
@@ -363,6 +429,12 @@ class TransferManager extends EventEmitter {
             if (total > 0) task.totalBytes = total;
           }
         });
+
+        // "Chuyển lên Drive": xoá tệp local sau khi upload thành công
+        if (task.deleteLocalOnSuccess && task.localPath) {
+          await fs.promises.unlink(task.localPath).catch(() => {});
+          task.localDeleted = true;
+        }
       } else {
         await downloadFile({
           fileId: task.fileId,
@@ -395,9 +467,38 @@ class TransferManager extends EventEmitter {
     } finally {
       this.activeIds.delete(task.id);
       this.controllers.delete(task.id);
+      this._settleDriveTrash(task);
       this._pump();
       this._emitState();
     }
+  }
+
+  /**
+   * Sau khi tải xong một tệp thuộc mục Drive được "cắt" (dán về máy),
+   * khi toàn bộ tệp của mục đó xong và không có lỗi thì chuyển mục gốc vào Thùng rác Drive.
+   */
+  _settleDriveTrash(task) {
+    const sourceId = task.trashDriveSourceId;
+    if (!sourceId) return;
+
+    const entry = this.pendingTrash.get(sourceId) || { left: 0, failed: 0 };
+    entry.left = Math.max(0, entry.left - 1);
+    if (task.status !== 'completed') entry.failed += 1;
+
+    if (entry.left > 0) {
+      this.pendingTrash.set(sourceId, entry);
+      return;
+    }
+
+    this.pendingTrash.delete(sourceId);
+    if (entry.failed > 0) {
+      this.emit('notice', { level: 'error', message: 'Giữ nguyên mục trên Drive vì có tệp tải về bị lỗi.' });
+      return;
+    }
+
+    trashFile(sourceId)
+      .then(() => this.emit('notice', { level: 'success', message: 'Đã chuyển mục gốc trên Drive vào Thùng rác.' }))
+      .catch((err) => this.emit('notice', { level: 'error', message: `Không chuyển được mục trên Drive vào Thùng rác: ${err.message}` }));
   }
 
   pauseTask(id) {
@@ -547,7 +648,8 @@ class TransferManager extends EventEmitter {
         transferredBytes: t.transferredBytes,
         totalBytes: t.totalBytes,
         speedBps: Math.round(t.speedBps),
-        error: t.error
+        error: t.error,
+        deleteLocalOnSuccess: Boolean(t.deleteLocalOnSuccess)
       });
     }
 
